@@ -7,13 +7,17 @@ services:
     env_file:
       - .env
     environment:
-      FLASK_ENV: production
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
+      FLASK_ENV: ${FLASK_ENV:-production}
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-itcorner_db}
+      DB_USER: ${DB_USER:-postgres}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD belum diatur}
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
@@ -48,13 +52,26 @@ services:
     image: postgres:15-alpine
     container_name: itcorner_db
     environment:
-      POSTGRES_DB: ${DB_NAME:?DB_NAME belum diatur}
-      POSTGRES_USER: ${DB_USER:?DB_USER belum diatur}
+      POSTGRES_DB: ${DB_NAME:-itcorner_db}
+      POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD belum diatur}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-itcorner_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: always
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: itcorner_mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
     restart: always
 
 volumes:
