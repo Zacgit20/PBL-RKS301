@@ -910,6 +910,8 @@ def checkout():
         product_id = item['product_id']
         quantities[product_id] = quantities.get(product_id, 0) + item['quantity']
 
+    order_id = None
+
     try:
         # Kunci baris produk selama transaksi untuk mencegah overselling
         products = Product.query.filter(
@@ -1014,8 +1016,21 @@ def checkout():
 
         db.session.commit()
 
+        current_app.logger.info(
+            "CHECKOUT SUCCESS: User ID %s membuat pesanan %s dari IP %s",
+            user.id,
+            order_id,
+            request.remote_addr
+        )
+
     except Exception:
         db.session.rollback()
+        current_app.logger.exception(
+            "CHECKOUT FAILED: User ID %s, order %s, IP %s",
+            user.id,
+            order_id or "-",
+            request.remote_addr
+        )
         flash("Checkout gagal diproses. Silakan coba kembali.", "danger")
         return redirect(url_for('customer.checkout'))
 
@@ -1133,6 +1148,13 @@ def upload_payment_proof(order_id):
         db.session.add(proof)
         db.session.commit()
 
+        current_app.logger.info(
+            "PAYMENT PROOF UPLOADED: User ID %s mengunggah bukti untuk order %s dari IP %s",
+            user.id,
+            order.id,
+            request.remote_addr
+        )
+
         flash("Bukti transfer berhasil diunggah dan menunggu pemeriksaan admin.", "success")
 
     except (UnidentifiedImageError, OSError, ValueError) as error:
@@ -1141,6 +1163,13 @@ def upload_payment_proof(order_id):
         if saved_path and saved_path.exists():
             saved_path.unlink()
 
+        current_app.logger.warning(
+            "PAYMENT PROOF REJECTED: User ID %s, order %s, IP %s (%s)",
+            user.id,
+            order.id,
+            request.remote_addr,
+            type(error).__name__
+        )
         flash(f"Bukti transfer tidak valid: {error}", "danger")
 
     except Exception:
@@ -1150,8 +1179,10 @@ def upload_payment_proof(order_id):
             saved_path.unlink()
 
         current_app.logger.exception(
-            "Gagal menyimpan bukti pembayaran untuk order %s",
-            order_id
+            "PAYMENT PROOF UPLOAD FAILED: User ID %s, order %s, IP %s",
+            user.id,
+            order.id,
+            request.remote_addr
         )
         flash("Bukti transfer gagal disimpan. Silakan coba kembali.", "danger")
 

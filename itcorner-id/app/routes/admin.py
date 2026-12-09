@@ -36,7 +36,7 @@ from app.models import (
     OrderItem,
     ActivationRequest
 )
-from app.utils import format_rupiah, get_current_date_indo
+from app.utils import format_rupiah, get_current_date_indo, escape_ilike_pattern
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -344,11 +344,11 @@ def admin_products():
 
         # Pencarian nama produk atau SKU
         if search_query:
-            search_pattern = f"%{search_query}%"
+            search_pattern = escape_ilike_pattern(search_query)
             query = query.filter(
                 or_(
-                    Product.name.ilike(search_pattern),
-                    Product.sku.ilike(search_pattern)
+                    Product.name.ilike(search_pattern, escape='\\'),
+                    Product.sku.ilike(search_pattern, escape='\\')
                 )
             )
 
@@ -641,8 +641,9 @@ def save_product():
 
 @admin_bp.route('/admin/product/toggle/<int:product_id>', methods=['POST'])
 def toggle_product_status(product_id):
-    if 'role' not in session or session['role'] != 'Admin':
-        return redirect(url_for('auth.login'))
+    denied = _enforce_admin_access()
+    if denied is not None:
+        return denied
 
     try:
         product = db.session.get(Product, product_id)
@@ -677,8 +678,9 @@ def toggle_product_status(product_id):
 
 @admin_bp.route('/admin/product/permanently-delete/<int:product_id>', methods=['POST'])
 def permanently_delete_product(product_id):
-    if 'role' not in session or session['role'] != 'Admin':
-        return redirect(url_for('auth.login'))
+    denied = _enforce_admin_access()
+    if denied is not None:
+        return denied
 
     try:
         product = db.session.get(Product, product_id)
@@ -744,13 +746,32 @@ def _active_admin():
     return admin_user
 
 
+def _enforce_admin_access():
+    """Tolak akses non-admin: 302 ke login jika anonim, 404 jika sudah login bukan Admin aktif."""
+    if _active_admin():
+        return None
+
+    logging.warning(
+        "ADMIN ACCESS DENIED: user_id=%s, IP=%s, endpoint=%s",
+        session.get("user_id"),
+        request.remote_addr,
+        request.endpoint
+    )
+
+    if not session.get("user_id"):
+        flash("Akses Admin ditolak. Silakan login dengan akun Admin aktif.", "error")
+        return redirect(url_for("auth.login"))
+
+    abort(404)
+
+
 @admin_bp.route('/admin/users', methods=['GET'])
 def admin_users():
     if not _active_admin():
         flash("Akses admin ditolak. Silakan login kembali.", "error")
         return redirect(url_for('auth.login'))
 
-    q = request.args.get('q', '').strip()
+    q = request.args.get('q', '').strip()[:100]
     role_filter = request.args.get('role', 'all')
     status_filter = request.args.get('status', 'all')
     edit_id = request.args.get('edit', type=int)
@@ -767,10 +788,11 @@ def admin_users():
     query = User.query
 
     if q:
+        search_pattern = escape_ilike_pattern(q)
         query = query.filter(
             or_(
-                User.name.ilike(f'%{q}%'),
-                User.email.ilike(f'%{q}%')
+                User.name.ilike(search_pattern, escape='\\'),
+                User.email.ilike(search_pattern, escape='\\')
             )
         )
 
@@ -916,7 +938,7 @@ def admin_payments():
         flash("Akses admin ditolak. Silakan login kembali.", "error")
         return redirect(url_for('auth.login'))
 
-    q = request.args.get('q', '').strip()
+    q = request.args.get('q', '').strip()[:100]
     status_filter = request.args.get('status', 'Menunggu Approval')
     selected_id = request.args.get('inv', '').strip()
 
@@ -927,12 +949,13 @@ def admin_payments():
     query = Payment.query.join(User)
 
     if q:
+        search_pattern = escape_ilike_pattern(q)
         query = query.filter(
             or_(
-                Payment.id.ilike(f'%{q}%'),
-                Payment.order_id.ilike(f'%{q}%'),
-                User.name.ilike(f'%{q}%'),
-                User.email.ilike(f'%{q}%')
+                Payment.id.ilike(search_pattern, escape='\\'),
+                Payment.order_id.ilike(search_pattern, escape='\\'),
+                User.name.ilike(search_pattern, escape='\\'),
+                User.email.ilike(search_pattern, escape='\\')
             )
         )
 
@@ -1196,15 +1219,7 @@ def process_payment_action():
 @admin_bp.before_request
 def protect_admin_routes():
     """Lindungi seluruh endpoint Admin berdasarkan data PostgreSQL."""
-    if not _active_admin():
-        logging.warning(
-            "ADMIN ACCESS DENIED: user_id=%s, IP=%s, endpoint=%s",
-            session.get("user_id"),
-            request.remote_addr,
-            request.endpoint
-        )
-        flash("Akses Admin ditolak. Silakan login dengan akun Admin aktif.", "error")
-        return redirect(url_for("auth.login"))
+    return _enforce_admin_access()
 
 
 # ==========================================

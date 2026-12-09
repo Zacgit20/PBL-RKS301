@@ -15,3 +15,14 @@ def get_current_date_indo():
     now = datetime.now()
 
     return f"{now.day} {bulan_indo[now.month - 1]} {now.year}"
+
+
+def escape_ilike_pattern(value):
+    """Escape karakter wildcard SQL LIKE (\\, %, _) dan bentuk pola substring."""
+    escaped = (
+        value
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    return f"%{escaped}%"

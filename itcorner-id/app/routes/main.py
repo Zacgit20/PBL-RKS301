@@ -6,7 +6,7 @@ from sqlalchemy import or_, func
 
 from app.extensions import db
 from app.models import Product, OrderItem, ProductReview
-from app.utils import format_rupiah
+from app.utils import format_rupiah, escape_ilike_pattern
 
 main_bp = Blueprint('main', __name__)
 
@@ -15,7 +15,7 @@ main_bp = Blueprint('main', __name__)
 @main_bp.route('/home')
 def home():
     # Mengambil parameter pencarian dan filter
-    search_query = request.args.get('q', '').strip()
+    search_query = request.args.get('q', '').strip()[:100]
     selected_category = request.args.get('category', 'all').strip()
     min_price = request.args.get('min_price', type=int)
     max_price = request.args.get('max_price', type=int)
@@ -54,12 +54,12 @@ def home():
 
     # Filter pencarian
     if search_query:
-        search_pattern = f"%{search_query}%"
+        search_pattern = escape_ilike_pattern(search_query)
         query = query.filter(
             or_(
-                Product.name.ilike(search_pattern),
-                Product.description.ilike(search_pattern),
-                Product.category.ilike(search_pattern)
+                Product.name.ilike(search_pattern, escape='\\'),
+                Product.description.ilike(search_pattern, escape='\\'),
+                Product.category.ilike(search_pattern, escape='\\')
             )
         )
 

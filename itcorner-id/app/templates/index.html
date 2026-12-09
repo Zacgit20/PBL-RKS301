@@ -160,7 +160,6 @@
 
             <p class="text-xs text-slate-500 mb-4 px-1">
                 Menampilkan {{ products|length }} produk 
-                {% if is_promo %} • <strong class="text-blue-600">🔥 Promo Pilihan</strong>{% endif %}
                 {% if search_query %} • Kata kunci: "<strong class="text-slate-800">{{ search_query }}</strong>"{% endif %}
                 {% if request.args.get('category') and request.args.get('category') != 'Semua produk' %} • Kategori: <strong class="text-slate-800">{{ request.args.get('category') }}</strong>{% endif %}
             </p>
