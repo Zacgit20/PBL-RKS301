@@ -8,3 +8,4 @@ from .product_specification import ProductSpecification
 from .user_address import UserAddress
 from .payment_proof import PaymentProof
 from .activation_request import ActivationRequest
+from .password_reset_token import PasswordResetToken
