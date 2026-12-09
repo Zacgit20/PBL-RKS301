@@ -8,7 +8,8 @@ load_dotenv()
 
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime
-from flask import Flask, render_template, request, redirect, session, url_for, flash, jsonify
+from flask import Flask, current_app, render_template, request, redirect, session, url_for, flash, jsonify
+from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app.extensions import db, migrate, csrf, limiter, mail
 from app.routes import register_blueprints
@@ -123,22 +124,22 @@ database_url = URL.create(
     password=os.environ["DB_PASSWORD"],
     host=os.getenv("DB_HOST", "localhost"),
     port=int(os.getenv("DB_PORT", "5432")),
-    database=os.getenv("DB_NAME", "itcorner-db")
+    database=os.getenv("DB_NAME", "itcorner_db")
 )
 
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 # ==========================================
-# KONFIGURASI EMAIL (BREVO SMTP)
+# KONFIGURASI EMAIL (SMTP GENERIK / OPSIONAL)
 # ==========================================
-app.config["MAIL_SERVER"] = os.getenv("MAIL_SERVER")
-app.config["MAIL_PORT"] = int(os.getenv("MAIL_PORT", "587"))
-app.config["MAIL_USE_TLS"] = os.getenv("MAIL_USE_TLS", "True").lower() == "true"
-app.config["MAIL_USE_SSL"] = os.getenv("MAIL_USE_SSL", "False").lower() == "true"
-app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
-app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
-app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+app.config["MAIL_SERVER"] = (os.getenv("MAIL_SERVER") or "").strip() or None
+app.config["MAIL_PORT"] = int((os.getenv("MAIL_PORT") or "587").strip())
+app.config["MAIL_USE_TLS"] = (os.getenv("MAIL_USE_TLS") or "True").strip().lower() == "true"
+app.config["MAIL_USE_SSL"] = (os.getenv("MAIL_USE_SSL") or "False").strip().lower() == "true"
+app.config["MAIL_USERNAME"] = (os.getenv("MAIL_USERNAME") or "").strip() or None
+app.config["MAIL_PASSWORD"] = (os.getenv("MAIL_PASSWORD") or "").strip() or None
+app.config["MAIL_DEFAULT_SENDER"] = (os.getenv("MAIL_DEFAULT_SENDER") or "").strip() or None
 
 
 db.init_app(app)
@@ -161,6 +162,39 @@ app.config["RATELIMIT_HEADERS_ENABLED"] = True
 limiter.init_app(app)
 
 register_blueprints(app)
+
+
+def register_error_handlers(target_app):
+    """Daftarkan handler CSRF dan HTTP 500 dengan pencatatan log aman."""
+
+    @target_app.errorhandler(CSRFError)
+    def handle_csrf_error(error):
+        current_app.logger.warning(
+            "CSRF VALIDATION FAILED: path=%s, user_id=%s, IP=%s",
+            request.path,
+            session.get("user_id"),
+            request.remote_addr
+        )
+        return (
+            "Permintaan tidak valid (CSRF token tidak cocok atau kedaluwarsa).",
+            400
+        )
+
+    @target_app.errorhandler(500)
+    def handle_internal_error(error):
+        current_app.logger.exception(
+            "INTERNAL SERVER ERROR: path=%s, user_id=%s, IP=%s",
+            request.path,
+            session.get("user_id"),
+            request.remote_addr
+        )
+        return (
+            "Terjadi kesalahan internal pada server. Silakan coba kembali nanti.",
+            500
+        )
+
+
+register_error_handlers(app)
 
 # ==========================================
 # KONFIGURASI LOGGING (MODUL 8 / OWASP A09)

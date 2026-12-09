@@ -6,6 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 from flask import (
     Blueprint,
+    current_app,
+    flash,
+    make_response,
     request,
     render_template,
     redirect,
@@ -20,9 +23,10 @@ from werkzeug.security import (
 )
 
 from app.extensions import db, limiter, mail
+from flask_limiter.util import get_remote_address
 from flask_mail import Message
-from app.models import User, ActivationRequest
-from app.forms.auth_forms import LoginForm, RegisterForm
+from app.models import User, ActivationRequest, PasswordResetToken
+from app.forms.auth_forms import LoginForm, RegisterForm, ResetPasswordForm
 
 
 auth_bp = Blueprint('auth', __name__)
@@ -34,6 +38,15 @@ def handle_rate_limit(error):
             'request_activation.html',
             message=(
                 "Terlalu banyak permintaan aktivasi. "
+                "Silakan tunggu sebelum mencoba kembali."
+            )
+        ), 429
+
+    if request.endpoint == 'auth.forgot_password':
+        return render_template(
+            'forgot_password.html',
+            rate_limit_error=(
+                "Terlalu banyak permintaan pemulihan kata sandi. "
                 "Silakan tunggu sebelum mencoba kembali."
             )
         ), 429
@@ -253,8 +266,39 @@ def register():
     )
 
 
+def _normalize_utc(dt):
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _no_referrer(response):
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+def _forgot_password_email_key():
+    """Bentuk key rate limit per email ter-normalisasi menggunakan hash SHA-256."""
+    email = (request.form.get('email') or '').strip().lower()
+    if not email:
+        return f"forgot-ip:{get_remote_address()}"
+    email_hash = hashlib.sha256(email.encode('utf-8')).hexdigest()
+    return f"forgot-email:{email_hash}"
+
+
 @auth_bp.route('/forgot_password', methods=['GET', 'POST'])
+@limiter.limit("10 per hour", methods=["POST"])
+@limiter.limit(
+    "3 per hour",
+    key_func=_forgot_password_email_key,
+    methods=["POST"]
+)
 def forgot_password():
+    generic_message = (
+        "Jika email terdaftar, tautan pemulihan kata sandi "
+        "akan dikirim ke email Anda."
+    )
+
     if request.method == 'POST':
         email = request.form.get('email', '').strip().lower()
 
@@ -264,24 +308,287 @@ def forgot_password():
                 email_error="Email tidak boleh kosong!"
             )
 
-        user = User.query.filter(
-            func.lower(User.email) == email
-        ).first()
-
         logging.info(
             "PASSWORD RECOVERY REQUEST: Permintaan diterima dari IP %s",
             request.remote_addr
         )
 
+        try:
+            user = User.query.filter(
+                func.lower(User.email) == email
+            ).with_for_update().first()
+
+            # Hanya akun aktif yang boleh reset password; respons tetap generik.
+            if not user or user.status != 'Aktif':
+                db.session.rollback()
+                return render_template(
+                    'forgot_password.html',
+                    success_message=generic_message
+                )
+
+            smtp_ready = bool(
+                current_app.config.get('MAIL_SERVER')
+                and current_app.config.get('MAIL_DEFAULT_SENDER')
+            )
+            if not smtp_ready:
+                db.session.rollback()
+                logging.warning(
+                    "PASSWORD RESET EMAIL UNAVAILABLE (SMTP not configured) "
+                    "for User ID %s from IP %s",
+                    user.id,
+                    request.remote_addr
+                )
+                return render_template(
+                    'forgot_password.html',
+                    success_message=generic_message
+                )
+
+            now = datetime.now(timezone.utc)
+            expires = now + timedelta(minutes=30)
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(
+                raw_token.encode('utf-8')
+            ).hexdigest()
+
+            # Nonaktifkan token reset lama yang belum terpakai milik user ini.
+            PasswordResetToken.query.filter(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+                PasswordResetToken.token_hash.isnot(None)
+            ).update(
+                {
+                    PasswordResetToken.token_hash: None,
+                    PasswordResetToken.used_at: now
+                },
+                synchronize_session=False
+            )
+
+            reset_record = PasswordResetToken(
+                user_id=user.id,
+                token_hash=token_hash,
+                created_at=now,
+                expires_at=expires
+            )
+            db.session.add(reset_record)
+            db.session.commit()
+
+        except Exception as exc:
+            db.session.rollback()
+            logging.warning(
+                "PASSWORD RESET TOKEN CREATION FAILED from IP %s (%s)",
+                request.remote_addr,
+                type(exc).__name__
+            )
+            return render_template(
+                'forgot_password.html',
+                success_message=generic_message
+            )
+
+        try:
+            reset_url = url_for(
+                'auth.reset_password',
+                token=raw_token,
+                _external=True
+            )
+            message = Message(
+                subject='Reset Kata Sandi Akun ITCorner.id',
+                recipients=[user.email],
+                body=(
+                    f"Halo {user.name},\n\n"
+                    "Kami menerima permintaan untuk mengatur ulang kata sandi akun ITCorner.id Anda.\n"
+                    "Klik tautan berikut dalam 30 menit untuk membuat kata sandi baru:\n\n"
+                    f"{reset_url}\n\n"
+                    "Tautan ini hanya berlaku satu kali.\n"
+                    "Jika bukan Anda yang meminta, abaikan email ini."
+                )
+            )
+            mail.send(message)
+
+            logging.info(
+                "PASSWORD RESET EMAIL SENT for User ID %s",
+                user.id
+            )
+
+        except Exception as exc:
+            db.session.rollback()
+            logging.warning(
+                "PASSWORD RESET EMAIL FAILED for User ID %s from IP %s (%s)",
+                user.id,
+                request.remote_addr,
+                type(exc).__name__
+            )
+
+            # Nonaktifkan token yang baru dibuat agar tidak ada token aktif tertinggal.
+            try:
+                failed_token = PasswordResetToken.query.filter_by(
+                    user_id=user.id,
+                    token_hash=token_hash
+                ).first()
+                if failed_token:
+                    failed_token.token_hash = None
+                    failed_token.used_at = datetime.now(timezone.utc)
+                    db.session.commit()
+            except Exception as inner_exc:
+                db.session.rollback()
+                logging.warning(
+                    "FAILED TO INVALIDATE RESET TOKEN: user_id=%s (%s)",
+                    user.id,
+                    type(inner_exc).__name__
+                )
+
         return render_template(
             'forgot_password.html',
-            success_message=(
-                "Jika email terdaftar, instruksi pemulihan "
-                "akan diproses."
-            )
+            success_message=generic_message
         )
 
     return render_template('forgot_password.html')
+
+
+@auth_bp.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    token_hash = hashlib.sha256(
+        token.encode('utf-8')
+    ).hexdigest()
+    now = datetime.now(timezone.utc)
+    invalid_msg = (
+        "Tautan reset kata sandi tidak valid, sudah digunakan, "
+        "atau telah kedaluwarsa. Silakan ajukan permintaan baru."
+    )
+
+    if request.method == 'POST':
+        form = ResetPasswordForm()
+
+        try:
+            reset_record = (
+                PasswordResetToken.query
+                .filter(
+                    PasswordResetToken.token_hash == token_hash,
+                    PasswordResetToken.used_at.is_(None)
+                )
+                .with_for_update()
+                .first()
+            )
+
+            if (
+                not reset_record
+                or _normalize_utc(reset_record.expires_at) <= now
+            ):
+                db.session.rollback()
+                resp = make_response(
+                    render_template(
+                        'reset_password.html',
+                        token=token,
+                        token_error=invalid_msg
+                    ),
+                    400
+                )
+                return _no_referrer(resp)
+
+            user = db.session.get(User, reset_record.user_id)
+            if not user or user.status != 'Aktif':
+                db.session.rollback()
+                resp = make_response(
+                    render_template(
+                        'reset_password.html',
+                        token=token,
+                        token_error=invalid_msg
+                    ),
+                    400
+                )
+                return _no_referrer(resp)
+
+            if not form.validate_on_submit():
+                db.session.rollback()
+                password_error = (
+                    form.password.errors[0] if form.password.errors else None
+                )
+                confirm_error = (
+                    form.confirm_password.errors[0]
+                    if form.confirm_password.errors else None
+                )
+                resp = make_response(
+                    render_template(
+                        'reset_password.html',
+                        token=token,
+                        password_error=password_error,
+                        confirm_error=confirm_error
+                    ),
+                    400
+                )
+                return _no_referrer(resp)
+
+            user.password_hash = generate_password_hash(form.password.data)
+            reset_record.used_at = now
+            reset_record.token_hash = None
+            db.session.commit()
+
+            logging.info(
+                "PASSWORD RESET SUCCESS for User ID %s from IP %s",
+                user.id,
+                request.remote_addr
+            )
+
+            flash(
+                "Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.",
+                "success"
+            )
+            return _no_referrer(redirect(url_for('auth.login')))
+
+        except Exception as exc:
+            db.session.rollback()
+            logging.warning(
+                "PASSWORD RESET PROCESSING FAILED from IP %s (%s)",
+                request.remote_addr,
+                type(exc).__name__
+            )
+            resp = make_response(
+                render_template(
+                    'reset_password.html',
+                    token=token,
+                    token_error="Terjadi kesalahan saat memproses reset kata sandi."
+                ),
+                500
+            )
+            return _no_referrer(resp)
+
+    reset_record = PasswordResetToken.query.filter(
+        PasswordResetToken.token_hash == token_hash,
+        PasswordResetToken.used_at.is_(None)
+    ).first()
+
+    if (
+        not reset_record
+        or _normalize_utc(reset_record.expires_at) <= now
+    ):
+        resp = make_response(
+            render_template(
+                'reset_password.html',
+                token=token,
+                token_error=invalid_msg
+            ),
+            400
+        )
+        return _no_referrer(resp)
+
+    user = db.session.get(User, reset_record.user_id)
+    if not user or user.status != 'Aktif':
+        resp = make_response(
+            render_template(
+                'reset_password.html',
+                token=token,
+                token_error=invalid_msg
+            ),
+            400
+        )
+        return _no_referrer(resp)
+
+    resp = make_response(
+        render_template(
+            'reset_password.html',
+            token=token
+        )
+    )
+    return _no_referrer(resp)
 
 
 # ==========================================
@@ -338,6 +645,26 @@ def request_activation():
                 message=generic_message
             )
 
+        # Pastikan SMTP tersedia sebelum membuat token dan mengirim email.
+        smtp_ready = bool(
+            current_app.config.get('MAIL_SERVER')
+            and current_app.config.get('MAIL_DEFAULT_SENDER')
+        )
+        if not smtp_ready:
+            logging.warning(
+                "ACTIVATION EMAIL UNAVAILABLE (SMTP not configured) "
+                "for User ID %s from IP %s",
+                user.id,
+                request.remote_addr
+            )
+            return render_template(
+                'request_activation.html',
+                message=(
+                    "Layanan pengiriman email saat ini tidak tersedia. "
+                    "Silakan hubungi administrator."
+                )
+            )
+
         raw_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(
             raw_token.encode('utf-8')
@@ -392,11 +719,13 @@ def request_activation():
                 user.id
             )
 
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
-            logging.exception(
-                "ACTIVATION REQUEST PROCESSING FAILED from IP %s",
-                request.remote_addr
+            logging.warning(
+                "ACTIVATION REQUEST PROCESSING FAILED for User ID %s from IP %s (%s)",
+                user.id,
+                request.remote_addr,
+                type(exc).__name__
             )
 
             # Jika pengajuan sudah tersimpan tetapi email gagal,
@@ -412,11 +741,12 @@ def request_activation():
                     failed_request.status = 'Gagal Mengirim'
                     db.session.commit()
 
-            except Exception:
+            except Exception as inner_exc:
                 db.session.rollback()
-                logging.exception(
-                    "FAILED TO INVALIDATE ACTIVATION TOKEN: user_id=%s",
-                    user.id
+                logging.warning(
+                    "FAILED TO INVALIDATE ACTIVATION TOKEN: user_id=%s (%s)",
+                    user.id,
+                    type(inner_exc).__name__
                 )
 
             return render_template(

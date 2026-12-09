@@ -96,3 +96,28 @@ class RegisterForm(FlaskForm):
             DataRequired(message='Anda harus menyetujui Syarat & Ketentuan.')
         ]
     )
+
+
+class ResetPasswordForm(FlaskForm):
+    password = PasswordField(
+        'Kata Sandi Baru',
+        validators=[
+            DataRequired(message='Password wajib diisi.'),
+            Length(
+                min=8,
+                max=128,
+                message='Password harus terdiri dari 8 hingga 128 karakter.'
+            )
+        ]
+    )
+
+    confirm_password = PasswordField(
+        'Konfirmasi Kata Sandi Baru',
+        validators=[
+            DataRequired(message='Konfirmasi password wajib diisi.'),
+            EqualTo(
+                'password',
+                message='Konfirmasi kata sandi tidak cocok.'
+            )
+        ]
+    )
