@@ -42,12 +42,11 @@
     </mitre>
   </rule>
 
-  <!-- 3. TH-05: SSH Brute-Force on DMZ Web/App Server (10.10.10.2) -->
+  <!-- 3. TH-05: SSH Brute-Force on Management / Network Server -->
   <rule id="100103" level="12" frequency="5" timeframe="60">
     <if_matched_sid>5716</if_matched_sid>
     <same_source_ip />
-    <hostname>itcorner-web|10.10.10.2</hostname>
-    <description>ITCorner SOC: Critical SSH Brute-Force Attack on DMZ Web/App Server (10.10.10.2)</description>
+    <description>ITCorner SOC: Critical SSH Brute-Force Attack Detected on Management / Network Server</description>
     <mitre>
       <id>T1110.001</id>
     </mitre>
@@ -82,13 +81,13 @@
     </mitre>
   </rule>
 
-  <!-- 7. TH-06: Unauthorized Direct Access Attempt to PostgreSQL Database (SID 1000003) -->
+  <!-- 7. System Binary / Configuration File Integrity Modification (FIM) -->
   <rule id="100107" level="12">
-    <if_sid>86601</if_sid>
-    <field name="alert.signature_id">^1000003$</field>
-    <description>ITCorner SOC: Unauthorized Direct Access Attempt to PostgreSQL Database (10.10.30.2:5432)</description>
+    <if_sid>550</if_sid>
+    <field name="file" type="pcre2">^(/etc/|/bin/|/sbin/|/usr/bin/|/usr/sbin/|/boot/)</field>
+    <description>ITCorner SOC: System Binary or Configuration File Integrity Modification Detected (Wazuh FIM)</description>
     <mitre>
-      <id>T1046</id>
+      <id>T1565.001</id>
     </mitre>
   </rule>
 
