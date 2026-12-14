@@ -5,11 +5,11 @@ Versi 1.0 (Revisi 3) - November 2026. Semua path relatif terhadap root paket net
 | Berkas | SHA-256 |
 | --- | --- |
 | config/suricata/itcorner-local.rules | 876a3efde6bf48141346abe1e0c45fd8c618329801a91ae66b6a78061d4ba327 |
-| docs/network/firewall-rule-matrix.md | 3d5f7796b92c71319b71ff1a1d21504fa8d00e776497166cfd57f500ebaa274f |
+| docs/network/firewall-rule-matrix.md | 896077c5de2ce3258b69542acd01de2def2b6f05ec9d088938774626aecb7dc8 |
 | docs/network/konfigurasi-edge-internal.md | f52bb698ff0dfab2d53ac10b91967ab423ca604f87b9c0f525c9650024c1086e |
 | docs/network/REFERENSI.md | 582dd02530609a033fd3dfed4563fcbc2d3f258af10e6bceea4e2af80b0239b8 |
 | docs/network/rencana-ips-opnsense.md | 2337a3fabfb5ef76e75806d34b46fe4d529d09efdf1c2a23dde640df2d5426fd |
-| docs/network/spesifikasi-vm-32gb.md | ceb9ab0cc857d342d0235a8aa1066c91dfed94a73695a9fcb90784a9421e11b7 |
+| docs/network/spesifikasi-vm-32gb.md | 0812de95e0dab1390f1b5eff3567e0050c7577d844a350203ee67d40f41e3b8c |
 | docs/network/suricata-dan-integrasi-soc.md | 1617054e933cd3f9430b1f0c6d6c4889248ba0c0609e9ad9fa3f7d0fdd89d7d1 |
 | docs/network/tabel-ip-vlsm.md | 4f2448d0b14803d614f55d9d54892d68c253012dc4beebfdcd839ca858486cd7 |
 | docs/network/topologi-rpp.md | 3553ebf249ca6e7ec9efba3120b1d4e01b54fe4bdbbf856fc6db35816c3e883d |

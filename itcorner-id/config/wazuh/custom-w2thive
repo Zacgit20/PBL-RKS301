@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""
+Wazuh SIEM -> TheHive 5 REST API (/api/v1/alert) Integrator
+Proyek: PBL-RKS301 - ITCorner.id (Well-Architected SOC 1)
+Lokasi target di Server Wazuh (10.10.40.2): /var/ossec/integrations/custom-w2thive
+Permission wajib: chown root:wazuh && chmod 750
+"""
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+
+def map_severity(level: int) -> int:
+    if level >= 12:
+        return 4  # Critical
+    if level >= 10:
+        return 3  # High
+    if level >= 7:
+        return 2  # Medium
+    return 1      # Low
+
+
+def send_to_thehive(alert_file: str, api_key: str, hook_url: str) -> None:
+    with open(alert_file, "r", encoding="utf-8") as f:
+        alert = json.load(f)
+
+    rule = alert.get("rule", {})
+    agent = alert.get("agent", {})
+    data = alert.get("data", {})
+    mitre = rule.get("mitre", {})
+
+    alert_id = str(alert.get("id", "unknown"))
+    rule_id = str(rule.get("id", "N/A"))
+    level = int(rule.get("level", 1))
+    description = rule.get("description", "Wazuh Security Alert")
+    agent_name = agent.get("name", "unknown-agent")
+    agent_ip = agent.get("ip", "")
+    src_ip = data.get("srcip") or data.get("client_ip") or ""
+    url_path = data.get("url") or ""
+    full_log = alert.get("full_log", "")
+    timestamp = alert.get("timestamp", "")
+
+    tags = [
+        "wazuh",
+        f"rule:{rule_id}",
+        f"level:{level}",
+        f"agent:{agent_name}",
+    ]
+    mitre_ids = mitre.get("id", [])
+    if isinstance(mitre_ids, list):
+        for tid in mitre_ids:
+            tags.append(f"mitre:{tid}")
+
+    observables = []
+    if src_ip:
+        observables.append({
+            "dataType": "ip",
+            "data": str(src_ip),
+            "message": "Source / Attacker IP from Wazuh alert",
+            "tlp": 2,
+            "ioc": True,
+        })
+    if agent_ip and agent_ip != src_ip:
+        observables.append({
+            "dataType": "ip",
+            "data": str(agent_ip),
+            "message": f"Target Agent IP ({agent_name})",
+            "tlp": 2,
+            "ioc": False,
+        })
+    if url_path:
+        observables.append({
+            "dataType": "uri_path",
+            "data": str(url_path),
+            "message": "Target URI Path",
+            "tlp": 2,
+            "ioc": False,
+        })
+
+    md_desc = (
+        "### Wazuh SIEM Alert — ITCorner.id SOC\n"
+        f"- **Alert ID:** `{alert_id}`\n"
+        f"- **Rule ID:** `{rule_id}` (Level **{level}**)\n"
+        f"- **Timestamp:** `{timestamp}`\n"
+        f"- **Target Agent:** `{agent_name}` (`{agent_ip or 'N/A'}`)\n"
+        f"- **Source IP:** `{src_ip or 'N/A'}`\n"
+        f"- **Description:** {description}\n\n"
+        f"#### Raw Log\n```\n{full_log[:2000]}\n```"
+    )
+
+    payload = {
+        "type": "wazuh_alert",
+        "source": "Wazuh-SIEM",
+        "sourceRef": f"wazuh-{alert_id}",
+        "title": f"[Wazuh Lvl {level}] Rule {rule_id}: {description}",
+        "description": md_desc,
+        "severity": map_severity(level),
+        "tlp": 2,
+        "pap": 2,
+        "tags": tags,
+        "observables": observables,
+    }
+
+    req = urllib.request.Request(
+        hook_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        sys.stderr.write(f"[w2thive] HTTP {err.code}: {body}\n")
+        sys.exit(1)
+    except urllib.error.URLError as err:
+        sys.stderr.write(f"[w2thive] Connection error: {err}\n")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.stderr.write("Usage: custom-w2thive <alert_file> <api_key> <hook_url>\n")
+        sys.exit(1)
+    send_to_thehive(sys.argv[1], sys.argv[2], sys.argv[3])

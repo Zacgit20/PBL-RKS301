@@ -14,6 +14,7 @@ Aturan dievaluasi pada antarmuka paket masuk (*ingress interface*), menerapkan p
 | E02 | Edge / WAN | Edge Local (Tailscale daemon) | Server Koordinasi & Relay Tailscale | UDP / 41641, TCP / 443 | PASS (Outbound) | Koneksi outbound control plane Tailscale. Tidak ada port inbound terbuka pada WAN. |
 | E03 | Edge / Tailscale (`tailscale0`) | Admin Terotentikasi (100.64.0.0/10) | Web/App 10.10.10.2 | TCP / 443 | PASS | Akses dashboard `/admin` dengan allowlist IP Tailnet pada Nginx. |
 | E04 | Edge + Internal / Tailscale Edge; Transit Internal | Admin Terotentikasi (100.64.0.0/10) | Management Server 10.10.20.2 | TCP / 22 | PASS | Akses administrasi SSH jarak jauh via Subnet Router. |
+| E05 | Edge + Internal / Tailscale Edge; Transit Internal | Admin Terotentikasi (100.64.0.0/10) | Wazuh (10.10.40.2) & SOC-IR (10.10.40.3) | TCP / 443, 9000, 9001 | PASS | Akses Web UI Wazuh Dashboard (443), MISP (443), TheHive 5 (9000), dan Cortex 3 (9001) dari admin Tailnet. |
 | D01 | Edge + Internal / DMZ Edge; Transit Internal | Web/App Server 10.10.10.2 | Database Server 10.10.30.2 | TCP / 5432 | PASS | Koneksi aplikasi Flask / SQLAlchemy ke basis data PostgreSQL. |
 | D02 | Edge + Internal / DMZ Edge; Transit Internal | Web/App Server 10.10.10.2 | Wazuh SIEM 10.10.40.2 | TCP / 1514 | PASS | Pengiriman event dan alert agent Wazuh dari Web Server. |
 | D03 | Edge + Internal / DMZ Edge; Transit Internal | Host terdaftar sementara | Wazuh SIEM 10.10.40.2 | TCP / 1515 | PASS | Pendaftaran / enrollment agent Wazuh baru (autentikasi kunci). |
@@ -28,12 +29,14 @@ Aturan dievaluasi pada antarmuka paket masuk (*ingress interface*), menerapkan p
 | L02 | Internal / VLAN 20, 30, 50, 60 | Agent belum terdaftar | Wazuh SIEM 10.10.40.2 | TCP / 1515 | PASS | Port registrasi agent Wazuh (authd). |
 | L03 | Edge + Internal / Firewall Transit | OPNsense Edge & Internal | Wazuh SIEM 10.10.40.2 | UDP / 514 | PASS | Pengiriman syslog filterlog OPNsense (firewall events) ke SIEM. |
 | L04 | Internal + Edge / VLAN 40 Internal; Transit Edge | Wazuh SIEM 10.10.40.2 | Telegram Bot API (`api.telegram.org`) | TCP / 443 | PASS | Notifikasi otomatis alert Wazuh Level >= 10 ke grup Telegram SOC. |
+| L05 | Internal + Edge / VLAN 40 Internal; Transit Edge | VLAN 40 SOC (10.10.40.0/29) | Internet Publik (non-`INTERNAL_NETS`) | TCP / 80, 443; TCP/UDP / 53 | PASS | Sinkronisasi OSINT feeds MISP, query API VirusTotal/Cortex analyzer, dan pembaruan OS/Docker (isolasi terhadap zona internal lain tetap ditegakkan). |
 | N01 | Internal + Edge / Egress Semua Zona | Seluruh Host & Firewall | Upstream NTP Server / Pool | UDP / 123 | PASS | Sinkronisasi waktu sistem (presisi offset < 0.03s untuk korelasi forensik). |
 | T01 | Internal + Edge / VLAN 60 Internal; Transit Edge | Kali Linux 10.10.60.2 | Web/App Server 10.10.10.2 | TCP / 80, 443 | PASS (Jadwal) | Simulasi serangan web & port scan terkontrol (dengan izin/tiket teruji). |
 | B01 | Internal / VLAN 60 | Kali Linux 10.10.60.2 | VLAN 20, 30, 40, 50 | Any / Any | BLOCK + LOG | Isolasi ketat host penyerang; dilarang mengakses zona internal lain. |
 | B02 | Internal / VLAN 50 | Client LAN 10.10.50.0/27 | DB (10.10.30.2), Backup, SOC Zone | Any / Any | BLOCK + LOG | Pelanggan dan staf umum dilarang langsung menyentuh basis data / SOC. |
 | B03 | Edge / WAN | Internet Publik | Seluruh Segmen Internal & Manajemen | Any / Any | BLOCK + LOG | Penolakan *Default Deny* terhadap seluruh koneksi tak diizinkan dari luar. |
 | H01 | Host Firewall / VLAN 30 (Local Host) | Database Server 10.10.30.2 | Backup Server 10.10.30.3 | TCP / 22 (SFTP) | PASS (Host) | Replikasi pencadangan otomatis terenkripsi Restic mode *append-only*. |
+| H02 | Intra-VLAN 40 (Local Host) | Wazuh SIEM 10.10.40.2 ↔ SOC-IR 10.10.40.3 | 10.10.40.3:9000 & 10.10.40.2:1514-1515 | TCP / 9000, 1514, 1515 | PASS (Host) | Pengiriman alert API Wazuh (`custom-w2thive`) ke TheHive 5 (`9000`) dan telemetri Wazuh Agent dari host SOC-IR (`1514/1515`). |
 
 ## Catatan Teknis & Penegakan Keamanan
 
@@ -46,6 +49,9 @@ Aturan dievaluasi pada antarmuka paket masuk (*ingress interface*), menerapkan p
    * Windows DC kini berada pada VLAN 20 (`10.10.20.3`). Akses dari Client (VLAN 50) hanya diizinkan untuk port esensial domain (DNS, Kerberos, LDAP, SMB, RPC). Akses administratif RDP dibatasi hanya dari host Management (`10.10.20.2`) melalui Windows Firewall.
 4. **Pencegahan Bypass pada Kali Linux (VLAN 60):**
    * Kali Linux (`10.10.60.2/29`) dibatasi penuh oleh aturan `B01`. Akses uji ke Web Server (`T01`) hanya diaktifkan selama simulasi pengujian penetrasi terjadwal.
+5. **Isolasi VLAN 40 SOC & TCP MSS Clamping untuk Tailscale:**
+   * VLAN 40 (`10.10.40.0/29`) memiliki aturan eksplisit blokir ke `INTERNAL_NETS` sebelum aturan egress `L05` (HTTP/HTTPS/DNS) agar host SOC tidak dapat menginisiasi akses ke zona DMZ/Data/Client.
+   * Untuk mencegah *Path MTU Blackhole* antara container Docker (MTU 1500) di `10.10.40.3` dan tunnel Tailscale (MTU 1280), diterapkan TCP MSS Clamping `1240` melalui `tailscale-mss-clamp.service` (lihat `soc-ir/scripts/`).
 
 ## Integrasi dengan Suricata NIDS/IPS
 

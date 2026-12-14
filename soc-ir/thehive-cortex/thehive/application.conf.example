@@ -1,0 +1,26 @@
+# Template konfigurasi TheHive 5.4 (single-node localfs)
+# Salin menjadi application.conf dan ganti placeholder secret sebelum menjalankan docker compose
+
+play.http.secret.key = "CHANGE_ME_THEHIVE_SECRET"
+application.baseUrl = "http://10.10.40.3:9000"
+
+db.janusgraph {
+  storage {
+    backend = cql
+    hostname = ["cassandra"]
+    cql {
+      cluster-name = "thehive"
+      keyspace = "thehive"
+    }
+  }
+  index.search {
+    backend = elasticsearch
+    hostname = ["elasticsearch"]
+    index-name = "thehive"
+  }
+}
+
+storage {
+  provider = localfs
+  localfs.location = /opt/thp/thehive/files
+}

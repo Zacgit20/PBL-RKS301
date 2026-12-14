@@ -108,7 +108,7 @@ Untuk mengatasi keterbatasan RAM host (32 GB) terhadap kebutuhan total 12 VM (36
 - **Kontainerisasi & CI/CD:** Docker, Docker Compose, GitHub Actions Runner, Gitleaks, Bandit SAST, pip-audit (SCA), Pytest, Trivy Container Scanner.
 - **Web Server & Reverse Proxy:** Nginx 1.24+ (TLS 1.3, HSTS, secure headers, rate limiting, IP whitelist `/admin`).
 - **WAF & NIDS/IPS:** ModSecurity v3 + OWASP Core Rule Set (CRS 3.3.5), Suricata NIDS/IPS (JSON EVE alerts).
-- **Monitoring & SOC:** Wazuh SIEM v4.9.2, TheHive 4, Cortex 3, MISP, Telegram Bot API.
+- **Monitoring & SOC:** Wazuh SIEM v4.9.2, TheHive 5.4, Cortex 3.1.1, MISP 3.0, VirusTotal API, Telegram Bot API.
 - **Cadangan Data:** Restic Backup terenkripsi AES-256 + REST Server mode `--append-only`.
 - **Sistem Operasi & Jaringan:** Ubuntu Server 22.04 LTS, Windows Server 2022 Datacenter, Windows 11 Enterprise, Kali Linux, OPNsense 24.x.
 
@@ -204,7 +204,7 @@ PBL-RKS301/
 │   │   ├── nginx/                # Konfigurasi reverse proxy TLS & IP whitelist admin
 │   │   ├── suricata/             # Aturan kustom NIDS/IPS Suricata (itcorner-local.rules)
 │   │   ├── waf/                  # ModSecurity v3 + OWASP Core Rule Set (CRS 3.3.5)
-│   │   └── wazuh/                # Aturan kustom Wazuh (local_rules.xml) & integrasi Telegram
+│   │   └── wazuh/                # Aturan kustom Wazuh (local_rules.xml), Telegram & TheHive 5 (custom-w2thive)
 │   ├── scripts/
 │   │   ├── create_admin.py       # Script CLI inisialisasi akun administrator awal
 │   │   ├── deploy.sh             # Deployment otomatis via SSH dengan fitur auto-rollback
@@ -221,6 +221,11 @@ PBL-RKS301/
 │   ├── evidence/network/         # Lembar bukti pengujian jaringan & kapasitas
 │   ├── scripts/                  # Generator fixture uji pcap Suricata
 │   └── tests/suricata/           # Uji pcap offline validasi rule Suricata
+├── soc-ir/                       # Paket konfigurasi terverifikasi VM-09 SOC-IR (10.10.40.3)
+│   ├── thehive-cortex/           # Docker Compose TheHive 5.4 (localfs) + Cortex 3.1.1 + Cassandra/ES
+│   ├── misp/                     # Override RAM/network & template .env untuk MISP 3.0 (misp-docker)
+│   ├── scripts/                  # Skrip & unit systemd Tailscale TCP MSS Clamping (1240)
+│   └── README.md                 # Panduan deployment & verifikasi end-to-end SOC-IR
 └── PBL-RKS301.code-workspace     # Workspace multi-root VS Code
 ```
 
@@ -287,6 +292,9 @@ PBL-RKS301/
 4. **Inspeksi Payload HTTPS pada Suricata IDS:**
    - *Kendala:* Suricata pada OPNsense tidak dapat membaca payload serangan L7 (SQLi/XSS) karena paket terenkripsi TLS HTTPS.
    - *Solusi:* Pembagian peran pertahanan: Suricata difokuskan pada anomali jaringan L3/L4 (port scan, brute-force SSH), sementara inspeksi payload L7 didelegasikan ke WAF ModSecurity pada Nginx setelah terminasi TLS.
+5. **Akses UI SOC-IR via Tailscale & Penarikan Image Publik MinIO:**
+   - *Kendala:* (a) Web UI TheHive/Cortex di container Docker (MTU 1500) mengalami *stall* (`206 Partial Content`) saat diakses melalui Tailscale VPN (MTU 1280); (b) Image publik `quay.io/minio/minio:latest` mengembalikan `401 Unauthorized`.
+   - *Solusi:* (a) Menerapkan TCP MSS Clamping permanen (`mtu 1280`, `advmss 1240`, `iptables TCPMSS --set-mss 1240`) melalui `soc-ir/scripts/tailscale-mss-clamp.service`; (b) Menggunakan backend attachment resmi TheHive 5.4 **`localfs`** (`/opt/thp/thehive/files`) untuk deployment single-node, yang juga menghemat ~384 MiB RAM.
 
 ---
 
