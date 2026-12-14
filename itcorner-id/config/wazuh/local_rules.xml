@@ -6,82 +6,70 @@
 
 <group name="itcorner,soc,web,waf,">
 
-  <!-- Base Helper Rules (Low severity for frequency correlation) -->
-  <rule id="100120" level="3">
-    <match>LOGIN FAILED:</match>
-    <description>ITCorner App: Failed login attempt on /login endpoint</description>
-  </rule>
-
-  <rule id="100121" level="5">
-    <match>UNAUTHORIZED ACCESS: Percobaan akses admin tanpa izin</match>
-    <description>ITCorner App: Unauthorized access attempt to /admin page</description>
-  </rule>
-
-  <rule id="100122" level="3">
-    <match type="pcre2">filterlog.*,block,</match>
-    <description>ITCorner Network: Packet blocked by OPNsense firewall</description>
-  </rule>
-
-  <!-- 1. TH-01 & TH-02: SQLi / XSS Attack Blocked by ModSecurity WAF (10.10.10.2) -->
+  <!-- 1. Rule 100101: SQL Injection / XSS detected by ModSecurity WAF on search / review endpoint -->
   <rule id="100101" level="10">
     <decoded_as>json</decoded_as>
     <field name="transaction.messages.details.ruleId">^942|^941</field>
-    <description>ITCorner SOC: SQL Injection or XSS Attack Detected by ModSecurity WAF on DMZ Web Server (10.10.10.2)</description>
+    <description>ITCorner SOC: SQL Injection or XSS Detected by ModSecurity WAF on Search / Review Endpoint</description>
     <mitre>
       <id>T1190</id>
       <id>T1059.007</id>
     </mitre>
   </rule>
 
-  <!-- 2. TH-03: Web Application Login Brute-Force on ITCorner.id (/login >= 5x in 60s) -->
+  <!-- 2. Rule 100102: Web Login Brute-Force Attempt (Repeated HTTP 401/429 > 5x in 60s) -->
   <rule id="100102" level="10" frequency="5" timeframe="60">
-    <if_matched_sid>100120</if_matched_sid>
-    <description>ITCorner SOC: Suspected Login Brute-Force Attack on ITCorner.id /login Endpoint</description>
+    <if_matched_sid>31101</if_matched_sid>
+    <id>^401$|^429$</id>
+    <same_source_ip />
+    <description>ITCorner SOC: Web Login Brute-Force Attempt Detected (Repeated HTTP 401/429 > 5x in 60s)</description>
     <mitre>
       <id>T1110</id>
     </mitre>
   </rule>
 
-  <!-- 3. TH-05: SSH Brute-Force on Management / Network Server -->
+  <!-- 3. Rule 100103: SSH Brute-Force Indication on Management / Network Server -->
   <rule id="100103" level="12" frequency="5" timeframe="60">
     <if_matched_sid>5716</if_matched_sid>
     <same_source_ip />
-    <description>ITCorner SOC: Critical SSH Brute-Force Attack Detected on Management / Network Server</description>
+    <description>ITCorner SOC: SSH Brute-Force Attack Detected on Management / Network Server</description>
     <mitre>
       <id>T1110.001</id>
     </mitre>
   </rule>
 
-  <!-- 4. TH-07: Repeated Unauthorized Access to Admin Dashboard (/admin) -->
+  <!-- 4. Rule 100104: Illegal Access to /admin Directory from Outside Trusted Network (HTTP 403 Forbidden) -->
   <rule id="100104" level="10" frequency="4" timeframe="60">
-    <if_matched_sid>100121</if_matched_sid>
-    <description>ITCorner SOC: Repeated Unauthorized Access Attempts to Administrator Dashboard (/admin)</description>
+    <if_matched_sid>31101</if_matched_sid>
+    <id>^403$</id>
+    <url>^/admin</url>
+    <description>ITCorner SOC: Unauthorized Access to /admin Directory Detected (HTTP 403 Forbidden)</description>
     <mitre>
       <id>T1548</id>
     </mitre>
   </rule>
 
-  <!-- 5. TH-04: Suspicious File Upload / Suspected Web Shell in uploads/ Directory (FIM) -->
+  <!-- 5. Rule 100105: Suspicious File Upload / Web Shell Attempt (Wazuh FIM syscheck) -->
   <rule id="100105" level="12">
     <if_sid>554</if_sid>
     <field name="file" type="pcre2">uploads/.*\.(php|phtml|sh|py|jsp|exe|pl)$</field>
-    <description>ITCorner SOC: Suspected Malicious File Upload / Web Shell Detected by Wazuh FIM in uploads/ Directory</description>
+    <description>ITCorner SOC: Suspicious File Upload / Web Shell Attempt Detected by Wazuh FIM</description>
     <mitre>
       <id>T1505.003</id>
     </mitre>
   </rule>
 
-  <!-- 6. TH-09: Port Scanning & Reconnaissance Detected by Suricata (SID 1000001) -->
+  <!-- 6. Rule 100106: Port Scan & Reconnaissance Detected by Suricata IDS/IPS -->
   <rule id="100106" level="10">
     <if_sid>86601</if_sid>
     <field name="alert.signature_id">^1000001$</field>
-    <description>ITCorner SOC: Port Scanning Activity (Nmap SYN Scan) Detected by Suricata IDS/IPS</description>
+    <description>ITCorner SOC: Port Scan and Reconnaissance Activity Detected by Suricata IDS/IPS</description>
     <mitre>
       <id>T1046</id>
     </mitre>
   </rule>
 
-  <!-- 7. System Binary / Configuration File Integrity Modification (FIM) -->
+  <!-- 7. Rule 100107: System Binary / Configuration File Integrity Modification (FIM) -->
   <rule id="100107" level="12">
     <if_sid>550</if_sid>
     <field name="file" type="pcre2">^(/etc/|/bin/|/sbin/|/usr/bin/|/usr/sbin/|/boot/)</field>
@@ -91,37 +79,29 @@
     </mitre>
   </rule>
 
-  <!-- 8. TH-08: Windows Active Directory Brute-Force / Account Lockout (Event ID 4625 / 4740) -->
-  <rule id="100108" level="10">
-    <if_sid>60144</if_sid>
-    <description>ITCorner SOC: Windows Active Directory Account Locked Out (Event ID 4740 - Suspected AD Brute-Force)</description>
-    <mitre>
-      <id>T1078.002</id>
-    </mitre>
-  </rule>
-
-  <rule id="100123" level="10" frequency="5" timeframe="60">
+  <!-- 8. Rule 100108: Repeated Windows Active Directory Login Failures (Event ID 4625 & 4740) -->
+  <rule id="100108" level="10" frequency="5" timeframe="60">
     <if_matched_sid>60122</if_matched_sid>
-    <description>ITCorner SOC: Repeated Windows Active Directory Login Failures (Event ID 4625 >= 5x/60s)</description>
+    <description>ITCorner SOC: Repeated Windows Active Directory Login Failures Detected (Event ID 4625 / 4740)</description>
     <mitre>
       <id>T1110</id>
     </mitre>
   </rule>
 
-  <!-- 9. Repeated Suspicious Packet Blocking on OPNsense Firewall -->
-  <rule id="100109" level="10" frequency="10" timeframe="60">
-    <if_matched_sid>100122</if_matched_sid>
-    <description>ITCorner SOC: Spike in Suspicious Packets Blocked by OPNsense Firewall</description>
+  <!-- 9. Rule 100109: Suspicious Packet Blocked on OPNsense Firewall -->
+  <rule id="100109" level="10">
+    <match type="pcre2">filterlog.*,block,</match>
+    <description>ITCorner SOC: Suspicious Packet Blocked by OPNsense Firewall</description>
     <mitre>
       <id>T1046</id>
     </mitre>
   </rule>
 
-  <!-- 10. TH-10: Restic Backup Snapshot Deletion Attempt on Backup Server (10.10.30.3) -->
+  <!-- 10. Rule 100110: Restic Backup Operation Failure or Manipulation -->
   <rule id="100110" level="12">
     <hostname>backup|restic|10.10.30.3</hostname>
-    <match>append-only|DELETE</match>
-    <description>ITCorner SOC: Critical Violation! Restic Snapshot Deletion Attempt Rejected by Backup Server (10.10.30.3)</description>
+    <match>append-only|DELETE|failed|error</match>
+    <description>ITCorner SOC: Restic Backup Operation Failure or Manipulation Attempt Detected (10.10.30.3)</description>
     <mitre>
       <id>T1485</id>
     </mitre>
