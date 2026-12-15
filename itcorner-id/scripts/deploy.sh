@@ -48,7 +48,7 @@ docker save itcorner-app:latest | "${SSH_CMD[@]}" "
     -e REDIS_PORT=6379 \
     -e REDIS_URL=redis://127.0.0.1:6379/0 \
     itcorner-app:latest \
-    gunicorn --bind 127.0.0.1:5000 app:app
+    gunicorn --bind 127.0.0.1:5000 app.app:app
 "
 
 echo "[DEPLOY] Status kontainer pada Web Server DMZ:"
