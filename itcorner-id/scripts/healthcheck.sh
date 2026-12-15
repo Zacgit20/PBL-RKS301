@@ -11,7 +11,7 @@ if [ -n "${FLASK_SECRET_KEY:-}" ]; then
   SECRET_B64=$(printf '%s' "${FLASK_SECRET_KEY}" | base64 -w0 2>/dev/null || printf '%s' "${FLASK_SECRET_KEY}" | base64 | tr -d '\n')
 fi
 
-echo "[HEALTHCHECK] Menunggu 5 detik agar worker Gunicorn selesai booting..."
+echo "[HEALTHCHECK] Menunggu 5 detik agar worker Gunicorn selesai inisialisasi..."
 sleep 5
 
 echo "[HEALTHCHECK] Memeriksa endpoint ${HEALTH_URL}..."
@@ -43,7 +43,7 @@ ssh -o StrictHostKeyChecking=no "${WEB_SERVER_USER}@${WEB_SERVER_IP}" "
     docker rm ${CONTAINER_NAME} || true
     docker run -d --name ${CONTAINER_NAME} \
       --restart always \
-      --network host \
+      -p 127.0.0.1:5000:5000 \
       -e FLASK_ENV=production \
       -e FLASK_SECRET_KEY=\"\${SECRET_KEY}\" \
       -e DB_HOST=10.10.30.2 \
@@ -51,11 +51,10 @@ ssh -o StrictHostKeyChecking=no "${WEB_SERVER_USER}@${WEB_SERVER_IP}" "
       -e DB_NAME=itcorner_db \
       -e DB_USER=postgres \
       -e DB_PASSWORD=postgrespassword \
-      -e REDIS_HOST=127.0.0.1 \
-      -e REDIS_PORT=6379 \
-      -e REDIS_URL=redis://127.0.0.1:6379/0 \
+      -e PGSSLMODE=disable \
+      -e PGCONNECT_TIMEOUT=5 \
       itcorner-app:rollback \
-      sh -c 'if [ -f /app/app/app.py ]; then exec gunicorn --bind 127.0.0.1:5000 app.app:app; else exec gunicorn --bind 127.0.0.1:5000 app:app; fi'
+      sh -c 'if [ -f /app/app/app.py ]; then exec gunicorn --bind 0.0.0.0:5000 app.app:app; else exec gunicorn --bind 0.0.0.0:5000 app:app; fi'
     echo '[ROLLBACK] Pemulihan otomatis ke versi stabil berhasil.'
   else
     echo '[ROLLBACK] Tidak ada image rollback sebelumnya.'

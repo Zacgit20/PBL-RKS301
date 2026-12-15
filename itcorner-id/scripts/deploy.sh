@@ -36,7 +36,7 @@ docker save itcorner-app:latest | "${SSH_CMD[@]}" "
   docker rm ${CONTAINER_NAME} || true
   docker run -d --name ${CONTAINER_NAME} \
     --restart always \
-    --network host \
+    -p 127.0.0.1:5000:5000 \
     -e FLASK_ENV=production \
     -e FLASK_SECRET_KEY=\"\${SECRET_KEY}\" \
     -e DB_HOST=10.10.30.2 \
@@ -44,11 +44,10 @@ docker save itcorner-app:latest | "${SSH_CMD[@]}" "
     -e DB_NAME=itcorner_db \
     -e DB_USER=postgres \
     -e DB_PASSWORD=postgrespassword \
-    -e REDIS_HOST=127.0.0.1 \
-    -e REDIS_PORT=6379 \
-    -e REDIS_URL=redis://127.0.0.1:6379/0 \
+    -e PGSSLMODE=disable \
+    -e PGCONNECT_TIMEOUT=5 \
     itcorner-app:latest \
-    gunicorn --bind 127.0.0.1:5000 app.app:app
+    gunicorn --bind 0.0.0.0:5000 app.app:app
 "
 
 echo "[DEPLOY] Status kontainer pada Web Server DMZ:"
