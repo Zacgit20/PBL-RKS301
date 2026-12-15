@@ -65,7 +65,11 @@ jobs:
         run: trivy image --severity HIGH,CRITICAL --exit-code 0 itcorner-app:latest
 
       - name: 4. Deploy Container to Web Server DMZ (10.10.10.2)
+        env:
+          FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
         run: bash scripts/deploy.sh
 
       - name: 5. Verify Deployment & Auto-Rollback Check
+        env:
+          FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
         run: bash scripts/healthcheck.sh
