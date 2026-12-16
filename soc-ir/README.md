@@ -31,6 +31,12 @@ soc-ir/
 ├── misp/
 │   ├── docker-compose.override.yml
 │   └── .env.example
+├── incident-response/
+│   ├── IR-RUNBOOK.md
+│   ├── PLAYBOOKS-TH01-TH12.md
+│   ├── POST-INCIDENT-REPORT-TEMPLATE.md
+│   ├── FALSE-POSITIVE-TUNING.md
+│   └── THEHIVE-CASE-TEMPLATES.md
 └── scripts/
     ├── tailscale-mss-clamp.sh
     └── tailscale-mss-clamp.service
@@ -97,3 +103,13 @@ Lihat skrip dan konfigurasi pada:
 2. Analis mempromosikan Alert menjadi Case di organisasi `ITCorner-SOC`.
 3. Cortex (`http://cortex:9001`) menjalankan analyzer **`MISP_2_1`** (query `https://10.10.40.3`) dan **`VirusTotal_GetReport_3_1`**, serta modul MISP **`virustotal_public`** memperkaya attribute IoC.
 4. Case ditutup dengan resolusi `TruePositive` / `NoImpact` dan metrik waktu (*Detection, Triage, Resolution*).
+
+---
+
+## Paket Dokumentasi Incident Response (`incident-response/`)
+
+- [IR-RUNBOOK.md](incident-response/IR-RUNBOOK.md) — Master Incident Response Runbook berbasis NIST SP 800-61 untuk arsitektur **13 VM (RPP Rev.4)** (RACI 5 anggota, SLA P1–P4, alur eskalasi, dan prosedur rollback/restore).
+- [PLAYBOOKS-TH01-TH12.md](incident-response/PLAYBOOKS-TH01-TH12.md) — 12 playbook operasional terperinci untuk skenario `TH-01` s.d. `TH-12` (termasuk **VM 13 Honeypot Sensor Cowrie & OpenCanary**).
+- [POST-INCIDENT-REPORT-TEMPLATE.md](incident-response/POST-INCIDENT-REPORT-TEMPLATE.md) — Template kosong PIR + contoh terisi aktual dari simulasi lab Case `#1` (`TH-01`).
+- [FALSE-POSITIVE-TUNING.md](incident-response/FALSE-POSITIVE-TUNING.md) — Pedoman dan format pelaporan False Positive Tuning (KM-7).
+- [THEHIVE-CASE-TEMPLATES.md](incident-response/THEHIVE-CASE-TEMPLATES.md) — Spesifikasi 5 Case Template siap pakai di TheHive 5 (`ITCorner-SOC`, termasuk `ITCorner-Honeypot-Deception`).

@@ -37,7 +37,7 @@ def send_to_thehive(alert_file: str, api_key: str, hook_url: str) -> None:
     description = rule.get("description", "Wazuh Security Alert")
     agent_name = agent.get("name", "unknown-agent")
     agent_ip = agent.get("ip", "")
-    src_ip = data.get("srcip") or data.get("client_ip") or ""
+    src_ip = data.get("srcip") or data.get("client_ip") or data.get("src_ip") or data.get("src_host") or ""
     url_path = data.get("url") or ""
     full_log = alert.get("full_log", "")
     timestamp = alert.get("timestamp", "")
