@@ -69,7 +69,7 @@ Sistem ITCorner.id mengimplementasikan arsitektur berorientasi keamanan tinggi d
 - **Defense-in-Depth Layering:**
   1. *Perimeter Network:* Edge Router OPNsense (10.10.1.1) + Tailscale VPN + Suricata External NIDS/IPS.
   2. *Internal Firewall:* Internal Router OPNsense (10.10.1.2) dengan prinsip *Least Privilege* (11 rule matrix, default-deny all).
-  3. *Web Application Firewall (WAF):* ModSecurity v3 + OWASP Core Rule Set (CRS 3.3.5) pasca-terminasi TLS pada Nginx (10.10.10.2).
+  3. *Web Application Firewall (WAF) & Anti-DoS L7:* BunkerWeb (Nginx + ModSecurity v3 + OWASP CRS v4 + Rate Limiting & Bad Behavior Auto-Ban + Web UI) pasca-terminasi TLS pada Web/App Server (10.10.10.2).
   4. *Application Layer:* Parameterized Query, PBKDF2-SHA256, Anti-CSRF token, session cookie hardening (`HttpOnly`, `SameSite=Lax`), dan validasi file upload (magic bytes).
   5. *Database Layer:* CHECK constraints, pg_hba whitelist IP tunggal Web Server, dan backup berkala terenkripsi Restic.
   6. *Visibility & Response Layer:* Wazuh SIEM Agent di seluruh host mengalirkan log ke Wazuh Manager (10.10.40.2), integrasi instan ke Telegram Bot, serta eskalasi tiket ke TheHive/Cortex/MISP.
@@ -83,7 +83,7 @@ Topologi telah diselaraskan dengan **RPP Revisi 3 (8 November 2026)** untuk tota
 | Zona Jaringan / VLAN | Subnet / CIDR | Gateway | Virtual Machine & IP Address | Peran & Layanan Utama |
 | :--- | :--- | :--- | :--- | :--- |
 | **Transit Network** | `10.10.1.0/30` | - | • **Edge Router:** `10.10.1.1`<br>• **Internal Router:** `10.10.1.2` | Inter-router link, OPNsense routing, NAT WAN, dan Suricata Inspection |
-| **VLAN 10 — DMZ** | `10.10.10.0/29` | `10.10.10.1` | • **Web/App Server:** `10.10.10.2` | Nginx Reverse Proxy (HTTPS 443), ModSecurity WAF, Flask Gunicorn (Port 5000), Wazuh Agent |
+| **VLAN 10 — DMZ** | `10.10.10.0/29` | `10.10.10.1` | • **Web/App Server:** `10.10.10.2` | BunkerWeb Reverse Proxy & WAF (HTTPS 443, Nginx + ModSecurity v3 + Anti-DoS L7 + Web UI `127.0.0.1:7000`), Flask Gunicorn (Port 5000), Wazuh Agent |
 | **VLAN 20 — DevOps & Mgmt** | `10.10.20.0/29` | `10.10.20.1` | • **Management Server:** `10.10.20.2`<br>• **Windows Server AD DS:** `10.10.20.3` | Self-Hosted GitHub Actions Runner, Docker Daemon, Ansible/SSH Deployment, Active Directory & Unbound DNS |
 | **VLAN 30 — Server / Data** | `10.10.30.0/29` | `10.10.30.1` | • **Database Server:** `10.10.30.2`<br>• **Backup Server:** `10.10.30.3` | PostgreSQL 15 (Port 5432 - private), Restic REST Server terenkripsi (`--append-only` TCP 8000) |
 | **VLAN 40 — SOC Zone** | `10.10.40.0/29` | `10.10.40.1` | • **Wazuh SIEM Server:** `10.10.40.2`<br>• **SOC-IR Server:** `10.10.40.3` | Wazuh Manager, Indexer, Dashboard (TCP 443/1514/1515), Telegram Alerting, Docker TheHive/Cortex/MISP |
@@ -106,8 +106,8 @@ Untuk mengatasi keterbatasan RAM host (32 GB) terhadap kebutuhan total 12 VM (36
 - **Frontend:** HTML5, Jinja2 Templates, Tailwind CSS / Vanilla CSS responsif, JavaScript modular.
 - **Basis Data:** PostgreSQL 15-Alpine (Relasional 8 tabel dengan CHECK constraint & foreign keys).
 - **Kontainerisasi & CI/CD:** Docker, Docker Compose, GitHub Actions Runner, Gitleaks, Bandit SAST, pip-audit (SCA), Pytest, Trivy Container Scanner.
-- **Web Server & Reverse Proxy:** Nginx 1.24+ (TLS 1.3, HSTS, secure headers, rate limiting, IP whitelist `/admin`).
-- **WAF & NIDS/IPS:** ModSecurity v3 + OWASP Core Rule Set (CRS 3.3.5), Suricata NIDS/IPS (JSON EVE alerts).
+- **Web Server, Reverse Proxy & WAF:** BunkerWeb Linux Native (Nginx + ModSecurity v3 + OWASP CRS v4, TLS 1.2/1.3, security headers, rate limiting, Bad Behavior auto-ban, Web UI, IP whitelist `/admin`).
+- **NIDS/IPS:** Suricata NIDS/IPS (JSON EVE alerts).
 - **Monitoring & SOC:** Wazuh SIEM v4.9.2, TheHive 4, Cortex 3, MISP, Telegram Bot API.
 - **Cadangan Data:** Restic Backup terenkripsi AES-256 + REST Server mode `--append-only`.
 - **Sistem Operasi & Jaringan:** Ubuntu Server 22.04 LTS, Windows Server 2022 Datacenter, Windows 11 Enterprise, Kali Linux, OPNsense 24.x.
@@ -165,7 +165,7 @@ Proyek ini menerapkan paradigma **Shift-Left Security** sejak penulisan kode per
 
 ### Deteksi & Respon SOC (Threat Matrix 10 Skenario):
 Wazuh SIEM (`local_rules.xml`) dan Suricata (`itcorner-local.rules`) telah dikonfigurasi untuk menangkap 10 insiden ancaman:
-- **Rule 100101:** SQL Injection / XSS terdeteksi oleh WAF ModSecurity pada endpoint pencarian / ulasan.
+- **Rule 100101:** SQL Injection / XSS terdeteksi oleh WAF BunkerWeb ModSecurity (`sid 31333` pada `/var/log/bunkerweb/error.log` & audit JSON `modsec_audit.log`) pada endpoint pencarian / ulasan.
 - **Rule 100102:** Percobaan Brute-Force Login Web (HTTP 401/429 berulang > 5x dalam 60 detik).
 - **Rule 100103:** Indikasi SSH Brute-Force pada server manajemen/jaringan.
 - **Rule 100104:** Akses ilegal direktori `/admin` dari luar jaringan aman (HTTP 403 Forbidden).
@@ -201,9 +201,10 @@ PBL-RKS301/
 │   │   ├── templates/            # Template antarmuka Jinja2 (base, katalog, checkout, admin, dll.)
 │   │   └── utils/                # Utilitas keamanan (hashing, sanitasi XSS, validasi upload)
 │   ├── config/
-│   │   ├── nginx/                # Konfigurasi reverse proxy TLS & IP whitelist admin
+│   │   ├── bunkerweb/            # Konfigurasi BunkerWeb (Nginx + ModSecurity v3 + CRS v4 + Anti-DoS + Web UI + runbook)
+│   │   ├── nginx/                # [Legacy/Rollback] Konfigurasi Nginx reverse proxy sebelumnya
 │   │   ├── suricata/             # Aturan kustom NIDS/IPS Suricata (itcorner-local.rules)
-│   │   ├── waf/                  # ModSecurity v3 + OWASP Core Rule Set (CRS 3.3.5)
+│   │   ├── waf/                  # [Legacy/Rollback] Konfigurasi ModSecurity v3 + CRS sebelumnya
 │   │   └── wazuh/                # Aturan kustom Wazuh (local_rules.xml) & integrasi Telegram
 │   ├── scripts/
 │   │   ├── create_admin.py       # Script CLI inisialisasi akun administrator awal
@@ -286,7 +287,7 @@ PBL-RKS301/
    - *Solusi:* Mengurangi alokasi JVM Heap Wazuh Indexer menjadi 3 GB dan menerapkan strategi pengujian menggunakan **4 Profil Operasi VM**.
 4. **Inspeksi Payload HTTPS pada Suricata IDS:**
    - *Kendala:* Suricata pada OPNsense tidak dapat membaca payload serangan L7 (SQLi/XSS) karena paket terenkripsi TLS HTTPS.
-   - *Solusi:* Pembagian peran pertahanan: Suricata difokuskan pada anomali jaringan L3/L4 (port scan, brute-force SSH), sementara inspeksi payload L7 didelegasikan ke WAF ModSecurity pada Nginx setelah terminasi TLS.
+   - *Solusi:* Pembagian peran pertahanan: Suricata difokuskan pada anomali jaringan L3/L4 (port scan, brute-force SSH), sementara inspeksi payload L7 dan mitigasi DoS Layer-7 didelegasikan ke WAF BunkerWeb (Nginx + ModSecurity v3 + OWASP CRS v4) setelah terminasi TLS.
 
 ---
 
