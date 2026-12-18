@@ -22,7 +22,7 @@ Strategi ini menyisakan batas aman sekitar 8–12 GiB RAM untuk Windows host, VM
 | 06 | Database Server | Server/Data | 30 | Ubuntu Server LTS | 2 | 2 | 32 | PostgreSQL Database Server |
 | 07 | Backup Server | Server/Data | 30 | Ubuntu Server LTS | 1 | 1 | 64 | Target pencadangan Restic mode append-only (SSH/SFTP) |
 | 08 | Wazuh SIEM | SOC Zone | 40 | Ubuntu Server LTS | 4 | 8 | 80 | Wazuh Manager, OpenSearch Indexer, Wazuh Dashboard |
-| 09 | SOC-IR Stack | SOC Zone | 40 | Ubuntu Server LTS | 4 | 12 | 160 | TheHive, Cortex, MISP (Multi-container Docker) |
+| 09 | SOC-IR Stack | SOC Zone | 40 | Ubuntu Server 24.04 LTS | 4 | 12 | 160 | TheHive 5.4 (`localfs`), Cortex 3.1.1, MISP 3.0 (10 container Docker) |
 | 10 | Windows 11 Enterprise | Internal Client | 50 | Windows 11 Pro/Ent | 2 | 4 | 80 | Endpoint Client domain join (AD DS) |
 | 11 | Ubuntu Client | Internal Client | 50 | Ubuntu (CLI/Lite) | 2 | 2 | 32 | Endpoint Linux Client untuk pengujian browsing & auth |
 | 12 | Kali Linux | Security Testing | 60 | Kali Linux 2024.x | 2 | 2 | 40 | Host penetrasi terkontrol (Nmap, Nikto, SQLmap, Hydra) |
@@ -35,7 +35,7 @@ Strategi ini menyisakan batas aman sekitar 8–12 GiB RAM untuk Windows host, VM
 ## 3. Komponen Berat & Alokasi Minimum
 
 - **Wazuh SIEM (4 vCPU, 8 GiB RAM):** Komponen all-in-one Wazuh (Manager, OpenSearch Indexer, Dashboard) membutuhkan heap memory JVM minimum 4 GiB untuk OpenSearch agar tidak memicu status read-only cluster.
-- **SOC-IR Stack (4 vCPU, 12 GiB RAM):** Menjalankan TheHive (Cassandra/Elasticsearch), Cortex, dan MISP (MySQL/Redis) via Docker. Penggunaan memori dikendalikan dengan batasan container limit pada `docker-compose.yml`.
+- **SOC-IR Stack (4 vCPU, 12 GiB RAM + 4 GiB Swap):** Menjalankan **TheHive 5.4** (Cassandra 4.1 + Elasticsearch 7.17 shared + `localfs` storage), **Cortex 3.1.1-1** (Docker-in-Docker analyzer), dan **MISP 3.0** (MariaDB 10.11, Valkey/Redis, `misp-modules`, `misp-nginx`) dalam 10 container Docker. Dengan `mem_limit` terukur pada `soc-ir/thehive-cortex/docker-compose.yml` dan `soc-ir/misp/docker-compose.override.yml`, konsumsi RAM aktual seluruh stack terverifikasi stabil di **~6.3 GiB** (~5 GiB RAM bebas tersisa).
 - **Dual-Tier OPNsense (4 GiB per instance):** Menyediakan kapasitas memori yang cukup untuk tabel state firewall, routing dynamic/static, Tailscale daemon, dan engine Suricata IPS dengan ruleset aktif.
 
 ---

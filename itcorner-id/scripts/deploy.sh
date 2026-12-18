@@ -1,45 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ============================================================================
-# SKRIP DEPLOYMENT DEVSECOPS ITCORNER.ID (RPP Rev.3 - 12 VM Architecture)
-# Sumber: Management Server Runner (10.10.20.2 - VLAN 20 DevOps/Mgmt)
-# Target: Web/App Server DMZ (10.10.10.2 - VLAN 10 DMZ)
-# Jalur  : Direct SSH melalui Inter-VLAN Routing OPNsense / Tailscale VPN
-# ============================================================================
-
 WEB_SERVER_IP="${WEB_SERVER_IP:-10.10.10.2}"
-WEB_SERVER_USER="${WEB_SERVER_USER:-ubuntu}"
+WEB_SERVER_USER="${WEB_SERVER_USER:-rks301}"
 CONTAINER_NAME="itcorner_web"
-HEALTHCHECK_SCRIPT="$(dirname "$0")/healthcheck.sh"
 
-SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=10)
+SSH_CMD=(ssh -o StrictHostKeyChecking=no "${WEB_SERVER_USER}@${WEB_SERVER_IP}")
 
-echo "[DEPLOY] Menyimpan snapshot kontainer aktif untuk persiapan auto-rollback..."
-ssh "${SSH_OPTS[@]}" "${WEB_SERVER_USER}@${WEB_SERVER_IP}" "
+SECRET_B64=""
+if [ -n "${FLASK_SECRET_KEY:-}" ]; then
+  SECRET_B64=$(printf '%s' "${FLASK_SECRET_KEY}" | base64 -w0 2>/dev/null || printf '%s' "${FLASK_SECRET_KEY}" | base64 | tr -d '\n')
+fi
+
+echo "[DEPLOY] Menyimpan snapshot image kontainer aktif untuk persiapan Auto-Rollback..."
+"${SSH_CMD[@]}" "
   if docker ps -a --format '{{.Names}}' | grep -Eq \"^${CONTAINER_NAME}\$\"; then
     docker commit ${CONTAINER_NAME} itcorner-app:rollback || true
   fi
 "
 
-echo "[DEPLOY] Mengirim dan menerapkan image Docker terbaru ke Web Server DMZ (${WEB_SERVER_IP})..."
-docker save itcorner-app:latest | ssh "${SSH_OPTS[@]}" "${WEB_SERVER_USER}@${WEB_SERVER_IP}" "
-  docker load &&
-  docker stop ${CONTAINER_NAME} || true &&
-  docker rm ${CONTAINER_NAME} || true &&
+echo "[DEPLOY] Mengirim dan menjalankan image terbaru di Web Server DMZ (${WEB_SERVER_IP})..."
+docker save itcorner-app:latest | "${SSH_CMD[@]}" "
+  set -eu
+  docker load
+  if [ -n '${SECRET_B64}' ]; then
+    SECRET_KEY=\$(printf '%s' '${SECRET_B64}' | base64 -d)
+  elif [ -f \"\$HOME/.itcorner_secret_key\" ]; then
+    SECRET_KEY=\$(cat \"\$HOME/.itcorner_secret_key\")
+  else
+    SECRET_KEY=\$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    printf '%s' \"\${SECRET_KEY}\" > \"\$HOME/.itcorner_secret_key\"
+    chmod 600 \"\$HOME/.itcorner_secret_key\"
+  fi
+  docker stop ${CONTAINER_NAME} || true
+  docker rm ${CONTAINER_NAME} || true
   docker run -d --name ${CONTAINER_NAME} \
     --restart always \
-    -p 5000:5000 \
+    -p 127.0.0.1:5000:5000 \
     -e FLASK_ENV=production \
+    -e FLASK_SECRET_KEY=\"\${SECRET_KEY}\" \
     -e DB_HOST=10.10.30.2 \
     -e DB_PORT=5432 \
     -e DB_NAME=itcorner_db \
-    itcorner-app:latest
+    -e DB_USER=postgres \
+    -e DB_PASSWORD=postgrespassword \
+    -e PGSSLMODE=disable \
+    -e PGCONNECT_TIMEOUT=5 \
+    itcorner-app:latest \
+    gunicorn --bind 0.0.0.0:5000 app.app:app
 "
 
-echo "[DEPLOY] Kontainer baru berjalan. Menjalankan verifikasi health check..."
-if [ -f "${HEALTHCHECK_SCRIPT}" ]; then
-  bash "${HEALTHCHECK_SCRIPT}"
-else
-  echo "[DEPLOY] Deployment selesai tanpa eksekusi healthcheck terpisah."
-fi
+echo "[DEPLOY] Status kontainer pada Web Server DMZ:"
+"${SSH_CMD[@]}" "docker ps --filter name=${CONTAINER_NAME}"

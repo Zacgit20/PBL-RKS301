@@ -1,0 +1,12 @@
+[Unit]
+Description=Clamp TCP MSS for Tailscale Subnet Traffic
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tailscale-mss-clamp.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

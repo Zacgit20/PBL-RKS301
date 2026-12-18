@@ -1,0 +1,22 @@
+# Override untuk MISP/misp-docker pada VM-09 SOC-IR (10.10.40.3)
+# Menetapkan batas RAM terukur & menghubungkan misp-nginx ke jaringan Docker soc_ir_net
+# agar TheHive 5 dapat mengakses MISP secara internal melalui https://misp-nginx:8443
+
+services:
+  misp-core:
+    mem_limit: 2g
+  misp-modules:
+    mem_limit: 1g
+  db:
+    mem_limit: 2g
+  redis:
+    mem_limit: 256m
+  misp-nginx:
+    mem_limit: 256m
+    networks:
+      - default
+      - soc_ir_net
+
+networks:
+  soc_ir_net:
+    external: true

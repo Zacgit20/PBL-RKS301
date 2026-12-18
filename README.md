@@ -222,6 +222,12 @@ PBL-RKS301/
 │   ├── evidence/network/         # Lembar bukti pengujian jaringan & kapasitas
 │   ├── scripts/                  # Generator fixture uji pcap Suricata
 │   └── tests/suricata/           # Uji pcap offline validasi rule Suricata
+├── soc-ir/                       # Paket konfigurasi terverifikasi VM-09 SOC-IR (10.10.40.3)
+│   ├── thehive-cortex/           # Docker Compose TheHive 5.4 (localfs) + Cortex 3.1.1 + Cassandra/ES
+│   ├── misp/                     # Override RAM/network & template .env untuk MISP 3.0 (misp-docker)
+│   ├── incident-response/        # IR Runbook (NIST SP 800-61, 13 VM), Playbook TH-01..TH-12, PIR, FP Tuning & Case Templates
+│   ├── scripts/                  # Skrip & unit systemd Tailscale TCP MSS Clamping (1240)
+│   └── README.md                 # Panduan deployment & verifikasi end-to-end SOC-IR
 └── PBL-RKS301.code-workspace     # Workspace multi-root VS Code
 ```
 
@@ -351,7 +357,7 @@ Memasuki paruh kedua semester (Pekan VIII – XIV / Target Selesai: 21 Desember 
 - **Pekan IX (16 – 22 Nov 2026):** Penerapan penuh 10 aturan deteksi kustom di Wazuh Manager (`local_rules.xml`) dan pengujian simulasi serangan dari Kali Linux.
 - **Pekan X (23 – 29 Nov 2026):** Integrasi API Wazuh ke TheHive untuk auto-case creation, verifikasi alert Telegram Bot, dan dokumentasi 1 kasus *False Positive tuning* (KM-4 & KM-7).
 - **Pekan XI (30 Nov – 6 Des 2026):** Integrasi feed Threat Intelligence eksternal pada MISP dan analisis otomatis observable menggunakan Cortex analyzer (KM-5).
-- **Pekan XII (7 – 13 Des 2026):** Penyusunan Incident Response Runbook tertulis dan pelaksanaan *PostgreSQL Restore Drill* dari Restic REST Server (KM-6).
+- **Pekan XII (7 – 13 Des 2026):** Penyusunan Incident Response Runbook tertulis, Playbook `TH-01` s.d. `TH-12` (termasuk VM 13 Honeypot), dan Template *Post-Incident Report* ([`soc-ir/incident-response/`](soc-ir/incident-response/IR-RUNBOOK.md)), serta pelaksanaan *PostgreSQL Restore Drill* dari Restic REST Server (KM-6).
 - **Pekan XIII – XIV (14 – 21 Des 2026):** Gladi resik demonstrasi sistem, penyusunan *Post-Incident Report*, dan penutupan proyek PBL.
 
 ---

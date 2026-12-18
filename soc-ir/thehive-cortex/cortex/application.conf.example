@@ -1,0 +1,27 @@
+# Template konfigurasi Cortex 3.1.1-1
+# Salin menjadi application.conf dan ganti placeholder secret sebelum menjalankan docker compose
+
+play.http.secret.key = "CHANGE_ME_CORTEX_SECRET"
+http.port = 9001
+
+search {
+  index = "cortex"
+  uri = "http://elasticsearch:9200"
+}
+
+job {
+  directory = "/tmp/cortex-jobs"
+  dockerDirectory = "/tmp/cortex-jobs"
+}
+
+analyzer {
+  urls = [
+    "https://download.thehive-project.org/analyzers.json"
+  ]
+}
+
+responder {
+  urls = [
+    "https://download.thehive-project.org/responders.json"
+  ]
+}
