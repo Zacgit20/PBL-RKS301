@@ -1,0 +1,98 @@
+# ============================================================================
+# BUNKERWEB WAF STACK — WELL-ARCHITECTED SOC 1 (ITCORNER.ID)
+# Lokasi Target: web-server (10.10.10.2 - VLAN 10 DMZ)
+# Catatan: Simpan nilai rahasia pada file .env lokal (jangan commit ke Git).
+# ============================================================================
+
+services:
+  bunkerweb:
+    image: bunkerity/bunkerweb:1.5.10
+    container_name: itcorner_bunkerweb
+    restart: unless-stopped
+    ports:
+      - "80:8080"
+      - "443:8443"
+    environment:
+      - API_WHITELIST_IP=127.0.0.0/8 172.20.0.0/24
+      - SERVER_NAME=${SERVER_NAME:-itcorner.id www.itcorner.id 10.10.10.2}
+      - MULTISITE=no
+      - SERVE_FILES=no
+      - REVERSE_PROXY_URL=/
+      - REVERSE_PROXY_HOST=${BACKEND_URL:-http://itcorner_web:5000}
+      - REVERSE_PROXY_KEEPALIVE=yes
+      - REVERSE_PROXY_HEADERS=X-Real-IP $remote_addr; X-Forwarded-For $proxy_add_x_forwarded_for; X-Forwarded-Proto $scheme
+      # TLS & Security Headers
+      - AUTO_LETS_ENCRYPT=no
+      - USE_CUSTOM_SSL=yes
+      - CUSTOM_SSL_CERT=/etc/bunkerweb/ssl/itcorner.crt
+      - CUSTOM_SSL_KEY=/etc/bunkerweb/ssl/itcorner.key
+      - REDIRECT_HTTP_TO_HTTPS=yes
+      - SECURITY_HEADERS=yes
+      - STRICT_TRANSPORT_SECURITY=max-age=31536000; includeSubDomains
+      - X_FRAME_OPTIONS=SAMEORIGIN
+      - X_CONTENT_TYPE_OPTIONS=nosniff
+      - REFERRER_POLICY=strict-origin-when-cross-origin
+      # Upload & Rate Limiting (maksimal 2 MB sesuai kebijakan aplikasi)
+      - MAX_CLIENT_SIZE=2m
+      - USE_LIMIT_REQ=yes
+      - LIMIT_REQ_RATE=20r/s
+      # WAF ModSecurity + OWASP CRS
+      - USE_MODSECURITY=yes
+      - USE_MODSECURITY_CRS=yes
+      - MODSECURITY_CRS_PLUGINS=
+      - MODSECURITY_AUDIT_ENGINE=RelevantOnly
+      - MODSECURITY_AUDIT_LOG_FORMAT=JSON
+      - MODSECURITY_AUDIT_LOG=/var/log/bunkerweb/modsec_audit.log
+      # Pembatasan akses path /admin (Tailnet Admin & Management Server)
+      - USE_BLACKLIST=yes
+      - WHITELIST_URI_PATHS=/health
+      - REVERSE_PROXY_CUSTOM_HEADERS=
+      - ALLOWED_ADMIN_CIDRS=${ADMIN_ALLOWLIST:-100.64.0.0/10 10.10.20.2}
+      # Integrasi Scheduler
+      - USE_UI=yes
+    volumes:
+      - ./custom-confs:/etc/bunkerweb/configs/modsec:ro
+      - ${SSL_DIR:-/etc/bunkerweb/ssl}:/etc/bunkerweb/ssl:ro
+      - bw_logs:/var/log/bunkerweb
+    networks:
+      - itcorner_dmz
+
+  bw-scheduler:
+    image: bunkerity/bunkerweb-scheduler:1.5.10
+    container_name: itcorner_bw_scheduler
+    restart: unless-stopped
+    depends_on:
+      - bunkerweb
+    environment:
+      - BUNKERWEB_INSTANCES=bunkerweb
+      - API_WHITELIST_IP=127.0.0.0/8 172.20.0.0/24
+      - DATABASE_URI=sqlite:////data/db.sqlite3
+    volumes:
+      - bw_data:/data
+    networks:
+      - itcorner_dmz
+
+  bw-ui:
+    image: bunkerity/bunkerweb-ui:1.5.10
+    container_name: itcorner_bw_ui
+    restart: unless-stopped
+    depends_on:
+      - bw-scheduler
+    ports:
+      - "127.0.0.1:7000:7000"
+    environment:
+      - ADMIN_USERNAME=${BW_UI_ADMIN_USER}
+      - ADMIN_PASSWORD=${BW_UI_ADMIN_PASS}
+      - DATABASE_URI=sqlite:////data/db.sqlite3
+    volumes:
+      - bw_data:/data
+    networks:
+      - itcorner_dmz
+
+volumes:
+  bw_logs:
+  bw_data:
+
+networks:
+  itcorner_dmz:
+    external: true

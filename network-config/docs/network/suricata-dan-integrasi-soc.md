@@ -1,8 +1,8 @@
 # Integrasi Suricata IPS dan Operasional SOC
 
-**Versi:** 1.0 (Revisi 3) - November 2026  
+**Versi:** 1.1 (Revisi 4) - Desember 2026  
 **Penanggung Jawab:** Muhammad Danish (Network & Security Defender) & Nur Arsyika Juana (SOC Analyst)  
-**Status:** Baseline Arsitektur RPP Rev.3 (12 VM) & Threat Matrix SOC Terpadu.
+**Status:** Baseline Arsitektur RPP Rev.4 (13 VM, BunkerWeb WAF, Hybrid Honeypot `10.10.10.3`) & Threat Matrix SOC Terpadu.
 
 Dokumen ini mengatur koordinasi teknis antara modul deteksi jaringan Suricata IPS pada firewall OPNsense dengan Security Operations Center (SOC) berbasis Wazuh SIEM dan Incident Response Stack (TheHive, Cortex, MISP).
 
@@ -13,9 +13,11 @@ Dokumen ini mengatur koordinasi teknis antara modul deteksi jaringan Suricata IP
 1. **Inspeksi Level Jaringan (L3/L4/L7 Plaintext) - Suricata IPS:**
    * Memantau anomali koneksi TCP/IP seperti port scanning (Nmap SYN scan), percobaan brute-force SSH, dan percobaan koneksi langsung tanpa izin antar-zona (seperti akses ilegal ke PostgreSQL).
    * Pada alur HTTPS terenkripsi, Suricata tidak melakukan terminasi TLS publik.
-2. **Inspeksi Level Aplikasi (L7 HTTPS Payload) - ModSecurity WAF:**
-   * Dijalankan pada Web/App Server DMZ (`10.10.10.2`) di balik Nginx Reverse Proxy setelah proses TLS termination selesai.
-   * Bertanggung jawab penuh mendeteksi serangan injeksi aplikasi web (SQL Injection, XSS, Path Traversal, File Inclusion) menggunakan OWASP Core Rule Set (CRS). Log audit WAF (`/var/log/nginx/modsec_audit.log`) diteruskan ke Wazuh SIEM.
+2. **Inspeksi Level Aplikasi (L7 HTTPS Payload) - BunkerWeb WAF:**
+   * Dijalankan pada `web-server` DMZ (`10.10.10.2`) sebagai WAF berbasis Nginx + ModSecurity + OWASP CRS setelah proses TLS termination.
+   * Bertanggung jawab mendeteksi dan memblokir serangan injeksi aplikasi web (SQLi, XSS, Path Traversal) serta mencatat log JSON audit (`/var/log/bunkerweb/modsec_audit.log`) untuk Wazuh SIEM.
+3. **Lapisan Deception (Hybrid Honeypot) - Cowrie & OpenCanary:**
+   * Dijalankan pada `honeypot-server` DMZ (`10.10.10.3`) dengan isolasi *anti-pivoting* (`HP01–HP04` + UFW `default-deny outgoing`). Log `cowrie.json` dan `opencanary.log` diteruskan ke Wazuh SIEM untuk memicu Rule `100111–100118`.
 
 ---
 
@@ -27,6 +29,8 @@ Dokumen ini mengatur koordinasi teknis antara modul deteksi jaringan Suricata IP
 | **1000002** | `ITCORNER-IDS Potential SSH Brute-Force on DMZ Web Server` | `tcp any any -> 10.10.10.2 22` | `flags:S`, 5 koneksi dalam 60 detik per sumber IP. | *Credential Access / Brute Force* |
 | **1000003** | `ITCORNER-IDS Unauthorized Direct Database Access Attempt` | `tcp !10.10.10.2 any -> 10.10.30.2 5432` | `flags:S`, Upaya koneksi ke PostgreSQL selain dari Web Server. | *Lateral Movement / Policy Violation* (**Inline Drop**) |
 | **1000004** | `ITCORNER-IDS SQL Injection Attempt in HTTP URI` | `http any any -> 10.10.10.2 any` | Keyword `UNION` dan `SELECT` pada URI HTTP. | *Web Application Attack* |
+| **1000005** | `ITCORNER-IDS Honeypot Probe or SYN Scan Detected` | `tcp any any -> 10.10.10.3 any` | `flags:S`, 10 SYN dalam 10 detik per sumber IP. | *Deception / Reconnaissance* |
+| **1000006** | `ITCORNER-IPS CRITICAL Honeypot Unauthorized Egress or Pivoting Attempt` | `tcp 10.10.10.3 any -> !10.10.40.2 any` | `flags:S`, koneksi keluar dari Honeypot selain ke Wazuh. | *Anti-Pivoting Violation* (**Inline Drop**) |
 
 ---
 

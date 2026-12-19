@@ -1,0 +1,201 @@
+<!-- ==========================================================================
+     ATURAN DETEKSI KUSTOM WAZUH SIEM — WELL-ARCHITECTED SOC 1 (PBL-RKS301)
+     Acuan : RPP Rev.4 (13 VM, BunkerWeb WAF, Hybrid Honeypot Cowrie/OpenCanary)
+     PIC   : Nur Arsyika Juana (SOC Analyst) & Afry Zacky (Detection Engineer)
+     Target: /var/ossec/etc/rules/local_rules.xml pada soc-siem (10.10.40.2)
+     ========================================================================== -->
+
+<group name="itcorner,soc,web,waf,">
+
+  <!-- 100101: SQL Injection / XSS diblokir BunkerWeb WAF (ModSecurity/OWASP CRS) -->
+  <rule id="100101" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="transaction.messages.details.ruleId">^942|^941</field>
+    <description>ITCorner SOC: Serangan SQL Injection atau XSS terdeteksi oleh BunkerWeb WAF pada web-server DMZ (10.10.10.2)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+
+  <!-- 100102: Brute-Force Login Aplikasi Web ITCorner.id (/login) -->
+  <rule id="100102" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>31101</if_matched_sid>
+    <url>/login</url>
+    <description>ITCorner SOC: Indikasi brute-force login pada aplikasi ITCorner.id (/login)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- 100103: SSH Brute-Force pada Server DMZ / Management -->
+  <rule id="100103" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>5716</if_matched_sid>
+    <hostname>web-server|mgmt-server|10.10.10.2|10.10.20.2</hostname>
+    <description>ITCorner SOC: Serangan SSH brute-force kritis pada server produksi/manajemen</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+  </rule>
+
+  <!-- 100104: Akses Ilegal Berulang ke Endpoint /admin (HTTP 403 Forbidden) -->
+  <rule id="100104" level="8" frequency="4" timeframe="60">
+    <if_matched_sid>31108</if_matched_sid>
+    <url>^/admin</url>
+    <description>ITCorner SOC: Percobaan akses ilegal berulang ke dashboard /admin (HTTP 403 Forbidden)</description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+  </rule>
+
+  <!-- 100105: Upload File Mencurigakan / Web Shell (Wazuh FIM uploads/) -->
+  <rule id="100105" level="12">
+    <if_sid>554</if_sid>
+    <field name="file">uploads/</field>
+    <match>\.php$|\.sh$|\.py$|\.jsp$|\.exe$</match>
+    <description>ITCorner SOC: Indikasi unggahan file berbahaya / web shell pada direktori uploads/</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+  </rule>
+
+  <!-- 100106: Port Scan / Reconnaissance dari Suricata EVE -->
+  <rule id="100106" level="8">
+    <decoded_as>json</decoded_as>
+    <field name="alert.signature_id">^1000001$|^1000005$</field>
+    <description>ITCorner SOC: Aktivitas port scanning / reconnaissance terdeteksi Suricata IDS/IPS</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- 100107: Perubahan File Kritis (BunkerWeb, Aplikasi, atau Sistem) -->
+  <rule id="100107" level="10">
+    <if_sid>550</if_sid>
+    <field name="file">/etc/bunkerweb|/opt/itcorner|/etc/nginx</field>
+    <description>ITCorner SOC: Perubahan file konfigurasi kritis atau kode aplikasi terdeteksi FIM</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+  </rule>
+
+  <!-- 100108: Gagal Login Berulang Windows Active Directory DC01 (Event 4625/4740) -->
+  <rule id="100108" level="10" frequency="5" timeframe="120">
+    <if_sid>60122</if_sid>
+    <description>ITCorner SOC: Gagal login berulang pada akun domain Active Directory DC01 (10.10.20.3)</description>
+    <mitre>
+      <id>T1078.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 100109: Pelanggaran Kebijakan Firewall OPNsense (Akses Langsung DB / Zona Terlarang) -->
+  <rule id="100109" level="9">
+    <decoded_as>pf</decoded_as>
+    <action>block</action>
+    <description>ITCorner SOC: Trafik diblokir oleh kebijakan firewall OPNsense (pelanggaran segmentasi zona)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- 100110: Percobaan Penghapusan / Manipulasi Snapshot Backup Restic (append-only mode) -->
+  <rule id="100110" level="12">
+    <decoded_as>json</decoded_as>
+    <match>DELETE|append-only mode violation</match>
+    <description>ITCorner SOC: Pelanggaran kritis! Percobaan penghapusan snapshot Restic ditolak db-backup (10.10.30.3)</description>
+    <mitre>
+      <id>T1485</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="itcorner,soc,honeypot,cowrie,">
+
+  <!-- 100111: Cowrie - Percobaan Login Gagal (Brute-Force SSH/Telnet) -->
+  <rule id="100111" level="7">
+    <decoded_as>json</decoded_as>
+    <field name="eventid">^cowrie\.login\.failed$</field>
+    <description>ITCorner Honeypot (Cowrie): Percobaan login SSH/Telnet gagal pada honeypot-server (10.10.10.3)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- 100112: Cowrie - Login Umpan Berhasil (Penyerang Masuk ke Shell Decoy) -->
+  <rule id="100112" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="eventid">^cowrie\.login\.success$</field>
+    <description>ITCorner Honeypot (Cowrie): Penyerang berhasil masuk ke shell umpan (decoy) pada 10.10.10.3</description>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+  </rule>
+
+  <!-- 100113: Cowrie - Eksekusi Perintah oleh Penyerang di Shell Decoy -->
+  <rule id="100113" level="11">
+    <decoded_as>json</decoded_as>
+    <field name="eventid">^cowrie\.command\.input$</field>
+    <description>ITCorner Honeypot (Cowrie): Eksekusi perintah interaktif terdeteksi pada TTY decoy (10.10.10.3)</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
+  <!-- 100114: Cowrie - Percobaan Unduh Payload / Malware -->
+  <rule id="100114" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="eventid">^cowrie\.session\.file_download$</field>
+    <description>ITCorner Honeypot (Cowrie): Percobaan pengunduhan payload/malware terekam pada 10.10.10.3</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="itcorner,soc,honeypot,opencanary,">
+
+  <!-- 100115: OpenCanary - Interaksi / Probe Layanan HTTP atau HTTP Proxy -->
+  <rule id="100115" level="8">
+    <decoded_as>json</decoded_as>
+    <field name="node_id">^honeypot-dmz-01$</field>
+    <field name="logtype">^3000$|^3001$|^3002$</field>
+    <description>ITCorner Honeypot (OpenCanary): Probe layanan umpan HTTP/Proxy terdeteksi pada 10.10.10.3</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+  </rule>
+
+  <!-- 100116: OpenCanary - Percobaan Login FTP Umpan -->
+  <rule id="100116" level="9">
+    <decoded_as>json</decoded_as>
+    <field name="node_id">^honeypot-dmz-01$</field>
+    <field name="logtype">^2000$</field>
+    <description>ITCorner Honeypot (OpenCanary): Percobaan autentikasi FTP umpan terdeteksi pada 10.10.10.3</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- 100117: OpenCanary - Probe Layanan Basis Data (MySQL/PostgreSQL) atau RDP -->
+  <rule id="100117" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="node_id">^honeypot-dmz-01$</field>
+    <field name="logtype">^8001$|^14001$</field>
+    <description>ITCorner Honeypot (OpenCanary): Eksplorasi layanan umpan DB/RDP terdeteksi pada 10.10.10.3</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- 100118: Indikasi Egress / Pivoting Ilegal dari Honeypot Sensor (Suricata SID 1000006) -->
+  <rule id="100118" level="13">
+    <decoded_as>json</decoded_as>
+    <field name="alert.signature_id">^1000006$</field>
+    <description>ITCorner Honeypot (KRITIS): Upaya egress/pivoting ilegal terdeteksi dari honeypot-server (10.10.10.3)</description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+  </rule>
+
+</group>

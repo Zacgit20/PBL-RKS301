@@ -1,0 +1,63 @@
+# ============================================================================
+# HYBRID HONEYPOT SENSOR (COWRIE + OPENCANARY) — RPP REV.4 (VM 13)
+# Lokasi Target: honeypot-server (10.10.10.3 - VLAN 10 DMZ)
+# Total batas memori container: <= 512 MB (256 MB Cowrie + 256 MB OpenCanary)
+# SSH admin host dipindah ke TCP 22222 agar port 22 sepenuhnya milik Cowrie.
+# ============================================================================
+
+services:
+  cowrie:
+    image: cowrie/cowrie:latest
+    container_name: hp_cowrie
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "22:2222"
+      - "23:2223"
+    volumes:
+      - ./cowrie/cowrie.cfg:/cowrie/cowrie-git/etc/cowrie.cfg:ro
+      - cowrie_logs:/cowrie/cowrie-git/var/log/cowrie
+      - cowrie_tty:/cowrie/cowrie-git/var/lib/cowrie/tty
+      - cowrie_downloads:/cowrie/cowrie-git/var/lib/cowrie/downloads
+    networks:
+      - hp_isolated
+
+  opencanary:
+    image: thinkst/opencanary:latest
+    container_name: hp_opencanary
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    ports:
+      - "21:21"
+      - "80:80"
+      - "3306:3306"
+      - "3389:3389"
+      - "5432:5432"
+      - "8080:8080"
+    volumes:
+      - ./opencanary/opencanary.conf:/root/.opencanary.conf:ro
+      - opencanary_logs:/var/log/opencanary
+    networks:
+      - hp_isolated
+
+volumes:
+  cowrie_logs:
+  cowrie_tty:
+  cowrie_downloads:
+  opencanary_logs:
+
+networks:
+  hp_isolated:
+    driver: bridge

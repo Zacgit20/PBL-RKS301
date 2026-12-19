@@ -1,0 +1,129 @@
+# ============================================================================
+# SOC-IR STACK (THEHIVE, CORTEX, MISP) — RPP REV.4 (VM 10: 10.10.40.3, 8 GB)
+# Catatan: Seluruh rahasia/API key dibaca dari file .env lokal (jangan commit).
+# Batas memori container disesuaikan untuk VM 8 GB (eksekusi serentak 13 VM).
+# ============================================================================
+
+services:
+  cassandra:
+    image: cassandra:4.1
+    container_name: soc_cassandra
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      - CASSANDRA_CLUSTER_NAME=thp
+      - MAX_HEAP_SIZE=768M
+      - HEAP_NEWSIZE=128M
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    networks:
+      - soc_ir_net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.21
+    container_name: soc_elasticsearch
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms768m -Xmx768m
+      - xpack.security.enabled=false
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - soc_ir_net
+
+  thehive:
+    image: strangebee/thehive:5.2
+    container_name: soc_thehive
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on:
+      - cassandra
+      - elasticsearch
+    ports:
+      - "9000:9000"
+    environment:
+      - JVM_OPTS=-Xms512m -Xmx1024m
+      - THEHIVE_SECRET=${THEHIVE_SECRET}
+    volumes:
+      - thehive_data:/opt/thp/thehive/data
+    networks:
+      - soc_ir_net
+
+  cortex:
+    image: thehiveproject/cortex:3.1.8
+    container_name: soc_cortex
+    restart: unless-stopped
+    mem_limit: 1024m
+    depends_on:
+      - elasticsearch
+    ports:
+      - "9001:9001"
+    environment:
+      - JVM_OPTS=-Xms256m -Xmx512m
+      - CORTEX_SECRET=${CORTEX_SECRET}
+    volumes:
+      - cortex_data:/tmp/cortex-jobs
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - soc_ir_net
+
+  misp-db:
+    image: mariadb:10.11
+    container_name: soc_misp_db
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MISP_DB_ROOT_PASSWORD}
+      - MYSQL_DATABASE=misp
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=${MISP_DB_PASSWORD}
+    volumes:
+      - misp_db:/var/lib/mysql
+    networks:
+      - soc_ir_net
+
+  misp-redis:
+    image: redis:7-alpine
+    container_name: soc_misp_redis
+    restart: unless-stopped
+    mem_limit: 128m
+    networks:
+      - soc_ir_net
+
+  misp-core:
+    image: ghcr.io/misp/misp-docker/misp-core:latest
+    container_name: soc_misp_core
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on:
+      - misp-db
+      - misp-redis
+    ports:
+      - "8443:443"
+    environment:
+      - BASE_URL=${MISP_BASE_URL:-https://10.10.40.3:8443}
+      - MYSQL_HOST=misp-db
+      - MYSQL_DATABASE=misp
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=${MISP_DB_PASSWORD}
+      - REDIS_HOST=misp-redis
+      - ADMIN_EMAIL=${MISP_ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${MISP_ADMIN_PASSWORD}
+    volumes:
+      - misp_data:/var/www/MISP/app/files
+    networks:
+      - soc_ir_net
+
+volumes:
+  cassandra_data:
+  es_data:
+  thehive_data:
+  cortex_data:
+  misp_db:
+  misp_data:
+
+networks:
+  soc_ir_net:
+    driver: bridge
