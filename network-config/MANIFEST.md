@@ -1,15 +1,15 @@
-﻿# Manifest Paket Network Config — Well-Architected SOC 1
+# Manifest Paket Network Config — Well-Architected SOC 1
 
 Versi 1.1 (Revisi 4) - Desember 2026. Semua path relatif terhadap root paket network-config/. SHA-256 memeriksa integritas paket.
 
 | Berkas | SHA-256 |
 | --- | --- |
 | config/suricata/itcorner-local.rules | 4538a9795c1332a2a2a2dfaba122bb9cea71e425b0884f546886d723150c684c |
-| docs/network/firewall-rule-matrix.md | 85116d769d23b6b8609a52dd4d385a46b4286b9d866e5218a181f5260138553c |
+| docs/network/firewall-rule-matrix.md | 6b2ffdc02f9de3eab2c051b582f399ce9b7492cf1144a2ebc1355f514e2ff861 |
 | docs/network/konfigurasi-edge-internal.md | 4a4269deaf4392a0e1848f86627ebc58ab4b1621525f177cea9d2573b79f0464 |
 | docs/network/REFERENSI.md | 582dd02530609a033fd3dfed4563fcbc2d3f258af10e6bceea4e2af80b0239b8 |
 | docs/network/rencana-ips-opnsense.md | 9e9d0ffbe96dd1de17aaaf11087a4afde6bd3c5ee7f2814d078ca8d87427759f |
-| docs/network/spesifikasi-vm-32gb.md | 3ffcde4f93ab1de42f5280b95d7e798a9f74bc0109333aa14073955094cd79f0 |
+| docs/network/spesifikasi-vm-32gb.md | e8664a806aa4b25a72d875f7e94b144146c6339988da4a9417dba85f8d1adfe7 |
 | docs/network/suricata-dan-integrasi-soc.md | c21c5053e29f5605293f6a571e70dcb684c50f12b4d48a70c941370df1cfd4c2 |
 | docs/network/tabel-ip-vlsm.md | 5d863c24bd2bd72be96922513790a4c33b5869e49b967c7ba60612de20a6d9bc |
 | docs/network/topologi-rpp.md | f49b3bce7c0f47d2167e9909d4b89ad9d200c8bff85c1c201b7b4c5d48acf498 |

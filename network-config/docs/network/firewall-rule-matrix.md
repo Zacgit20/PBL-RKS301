@@ -2,7 +2,7 @@
 
 **Versi:** 1.1 (Revisi 4) - Desember 2026  
 **Penanggung Jawab:** Muhammad Danish — System Integrator & Network Engineer  
-**Status:** Baseline Arsitektur RPP Rev.4 (**13 VM**, **BunkerWeb WAF**, **Isolasi Anti-Pivoting Honeypot `HP01–HP04`**).
+**Status:** Baseline Arsitektur RPP Rev.4 (**13 VM**, **BunkerWeb 1.6.20 WAF**, **Isolasi Anti-Pivoting Honeypot `HP01–HP04`**, **SOC-IR & Tailscale MSS Clamping**).
 
 ## Cara Membaca Matriks
 
@@ -14,6 +14,7 @@ Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Def
 | E02 | Edge / WAN | Edge Local (Tailscale) | Koordinasi & Relay Tailscale | UDP / 41641, TCP / 443 | PASS (Outbound) | Control plane Tailscale tanpa port inbound di WAN. |
 | E03 | Edge / Tailscale (`tailscale0`) | Admin Terotentikasi (`100.64.0.0/10`) | `web-server` (`10.10.10.2`) | TCP / 443 | PASS | Akses dashboard `/admin` melalui allowlist BunkerWeb WAF. |
 | E04 | Edge + Internal | Admin Terotentikasi (`100.64.0.0/10`) | `mgmt-server` (`10.10.20.2`) | TCP / 22 | PASS | Administrasi SSH jarak jauh via Tailscale Subnet Router. |
+| E05 | Edge + Internal | Admin Terotentikasi (`100.64.0.0/10`) | `soc-siem` (`10.10.40.2`) & `soc-ir` (`10.10.40.3`) | TCP / 443, 9000, 9001 | PASS | Akses Web UI Wazuh Dashboard (443), MISP (443), TheHive 5 (9000), dan Cortex 3 (9001) dari admin Tailnet. |
 | D01 | Edge + Internal | `web-server` (`10.10.10.2`) | `db-server` (`10.10.30.2`) | TCP / 5432 | PASS | Koneksi aplikasi Flask/SQLAlchemy ke PostgreSQL. |
 | D02 | Edge + Internal | `web-server` (`10.10.10.2`) | `soc-siem` (`10.10.40.2`) | TCP / 1514 | PASS | Pengiriman log BunkerWeb WAF, aplikasi, & event Wazuh. |
 | D03 | Edge + Internal | Host belum terdaftar | `soc-siem` (`10.10.40.2`) | TCP / 1515 | PASS | Enrollment Wazuh Agent baru. |
@@ -28,16 +29,28 @@ Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Def
 | L02 | Internal / VLAN 20, 30, 50, 60 | Agent baru | `soc-siem` (`10.10.40.2`) | TCP / 1515 | PASS | Registrasi Wazuh Agent (`authd`). |
 | L03 | Edge + Internal | OPNsense Edge & Internal | `soc-siem` (`10.10.40.2`) | UDP / 514 | PASS | Forwarding syslog filterlog OPNsense ke SIEM. |
 | L04 | Internal + Edge | `soc-siem` (`10.10.40.2`) | Telegram Bot API (`api.telegram.org`) | TCP / 443 | PASS | Notifikasi real-time alert Wazuh Level >= 10. |
+| L05 | Internal + Edge | VLAN 40 SOC (`10.10.40.0/29`) | Internet Publik (non-`INTERNAL_NETS`) | TCP / 80, 443; TCP/UDP / 53 | PASS | Sinkronisasi OSINT feeds MISP, query API VirusTotal/Cortex analyzer, dan pembaruan OS/Docker (isolasi terhadap zona internal lain tetap ditegakkan). |
 | N01 | Internal + Edge | Seluruh Host & Firewall | Upstream NTP / Gateway | UDP / 123 | PASS | Sinkronisasi waktu untuk korelasi forensik. |
 | T01 | Internal + Edge | `kali` (`10.10.60.2`) | `web-server` (`10.10.10.2`) | TCP / 80, 443 | PASS (Jadwal) | Simulasi serangan web & port scan terkontrol. |
 | B01 | Internal / VLAN 60 | `kali` (`10.10.60.2`) | VLAN 20, 30, 40, 50 | Any / Any | BLOCK + LOG | Isolasi host penguji dari zona internal lain. |
 | B02 | Internal / VLAN 50 | Client LAN (`10.10.50.0/27`) | DB, Backup, SOC Zone | Any / Any | BLOCK + LOG | Client dilarang langsung mengakses DB/Backup/SOC. |
 | B03 | Edge / WAN | Internet Publik | Seluruh Segmen Internal & Mgmt | Any / Any | BLOCK + LOG | *Default Deny* koneksi inbound tak diizinkan. |
 | H01 | Host Firewall / VLAN 30 | `db-server` (`10.10.30.2`) | `db-backup` (`10.10.30.3`) | TCP / 8000 | PASS (Host) | Replikasi backup terenkripsi Restic REST Server (`--append-only`). |
+| H02 | Intra-VLAN 40 (Local Host) | `soc-siem` (`10.10.40.2`) ↔ `soc-ir` (`10.10.40.3`) | `10.10.40.3:9000` & `10.10.40.2:1514-1515` | TCP / 9000, 1514, 1515 | PASS (Host) | Pengiriman alert API Wazuh (`custom-w2thive`) ke TheHive 5 (`9000`) dan telemetri Wazuh Agent dari host SOC-IR (`1514/1515`). |
 | **HP01** | Internal + Edge | `kali` (`10.10.60.2`) | `honeypot-server` (`10.10.10.3`) | TCP / 21, 22, 23, 80, 3306, 3389, 5432, 8080 | PASS (Jadwal) | Simulasi serangan & uji port umpan Cowrie/OpenCanary. |
 | **HP02** | Edge + Internal | `mgmt-server` (`10.10.20.2`), Tailnet (`100.64.0.0/10`) | `honeypot-server` (`10.10.10.3`) | TCP / 22222 | PASS | Akses administrasi SSH asli host Honeypot (port 22 milik Cowrie). |
 | **HP03** | Edge + Internal | `honeypot-server` (`10.10.10.3`) | `soc-siem` (`10.10.40.2`) | TCP / 1514, 1515 | PASS | Pengiriman log JSON `cowrie.json` & `opencanary.log` ke Wazuh. |
 | **HP04** | Edge / DMZ + Host UFW | `honeypot-server` (`10.10.10.3`) | VLAN 20/30/40 (non-Wazuh)/50/60 & WAN | Any / Any | **BLOCK + LOG** | Isolasi ketat *anti-pivoting* & pencegahan egress/serangan balik. |
+
+## Catatan Teknis & Penegakan Keamanan
+
+1. **Penggantian WireGuard dengan Tailscale:**
+   * Tidak ada port WAN inbound yang dibuka untuk VPN. Edge OPNsense menjalankan Tailscale dalam mode Subnet Router (`--snat-subnet-routes=false`), dan Internal OPNsense memiliki rute statis `100.64.0.0/10` via `10.10.1.1`.
+2. **Isolasi VLAN 40 SOC & TCP MSS Clamping untuk Tailscale:**
+   * VLAN 40 (`10.10.40.0/29`) memiliki aturan eksplisit blokir ke `INTERNAL_NETS` sebelum aturan egress `L05` (HTTP/HTTPS/DNS) agar host SOC tidak dapat menginisiasi akses ke zona DMZ/Data/Client.
+   * Untuk mencegah *Path MTU Blackhole* antara container Docker (MTU 1500) di `10.10.40.3` dan tunnel Tailscale (MTU 1280), diterapkan TCP MSS Clamping `1240` melalui `soc/soc-ir/scripts/tailscale-mss-clamp.service`.
+3. **Isolasi Anti-Pivoting Honeypot (`HP01–HP04`):**
+   * Host `honeypot-server` (`10.10.10.3`) menerapkan kebijakan UFW `default-deny outgoing` (kecuali `soc-siem` `10.10.40.2:1514,1515` serta DNS/NTP gateway).
 
 ## Integrasi dengan Suricata IDS/IPS (`SID 1000001–1000006`)
 

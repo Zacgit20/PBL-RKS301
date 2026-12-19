@@ -1,0 +1,37 @@
+<!-- ==========================================================================
+     SNIPPET KONFIGURASI WAZUH AGENT UNTUK BUNKERWEB - ITCORNER.ID (10.10.10.2)
+     Target File di VM Web: /var/ossec/etc/ossec.conf
+     ==========================================================================
+     CATATAN PENTING:
+     1. /var/log/bunkerweb/error.log memicu rule bawaan Wazuh sid 31333
+        ("ModSecurity rejected a query"), yang dieskalasi menjadi Rule 100101
+        (Level 10) pada Wazuh Manager (soc-siem / 10.10.40.2).
+     2. /var/log/bunkerweb/modsec_audit.log menyimpan detail lengkap transaksi
+        WAF dalam format JSON untuk kebutuhan investigasi / audit forensik.
+     3. Tambahkan blok <ossec_config> di bawah ini ke /var/ossec/etc/ossec.conf
+        pada VM Web (10.10.10.2), lalu jalankan: sudo systemctl restart wazuh-agent
+     ========================================================================== -->
+
+<ossec_config>
+  <!-- BunkerWeb ModSecurity JSON Audit Log -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/bunkerweb/modsec_audit.log</location>
+  </localfile>
+
+  <!-- BunkerWeb Access & Error Log (pemicu Rule 100101 via sid 31333, serta Rule 100102 & 100104) -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/bunkerweb/access.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/bunkerweb/error.log</location>
+  </localfile>
+
+  <!-- File Integrity Monitoring (FIM) realtime direktori konfigurasi BunkerWeb -->
+  <syscheck>
+    <directories check_all="yes" realtime="yes">/etc/bunkerweb</directories>
+  </syscheck>
+</ossec_config>

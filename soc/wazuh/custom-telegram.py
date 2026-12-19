@@ -5,58 +5,77 @@ Proyek: PBL-RKS301 - ITCorner.id (Well Architected SOC 1)
 Lokasi di Server Wazuh (10.10.40.2): /var/ossec/integrations/custom-telegram
 """
 
+import html
 import json
 import os
 import sys
-import urllib.request
 import urllib.error
+import urllib.request
+
+
+def extract_src_ip(alert_json: dict) -> str:
+    data = alert_json.get("data", {}) or {}
+    transaction = data.get("transaction", {}) if isinstance(data.get("transaction"), dict) else {}
+    return (
+        data.get("srcip")
+        or data.get("src_ip")
+        or data.get("client_ip")
+        or transaction.get("client_ip")
+        or "Tidak diketahui"
+    )
+
 
 def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str = "") -> None:
-    # 1. Baca file JSON alert yang dikirimkan oleh Wazuh Integrator
     with open(alert_file_path, "r", encoding="utf-8") as alert_file:
         alert_json = json.load(alert_file)
 
-    # 2. Ekstrak informasi utama sesuai spesifikasi RPP Final
-    rule = alert_json.get("rule", {})
-    agent = alert_json.get("agent", {})
-    data = alert_json.get("data", {})
+    rule = alert_json.get("rule", {}) or {}
+    agent = alert_json.get("agent", {}) or {}
 
-    rule_id = rule.get("id", "N/A")
-    severity_level = rule.get("level", "N/A")
-    description = rule.get("description", "Tidak ada deskripsi")
-    agent_name = agent.get("name", "Unknown Host")
-    agent_ip = agent.get("ip", "Unknown IP")
-    src_ip = data.get("srcip") or alert_json.get("data", {}).get("client_ip", "Tidak diketahui")
-    timestamp = alert_json.get("timestamp", "N/A")
+    rule_id = html.escape(str(rule.get("id", "N/A")))
+    severity_level = html.escape(str(rule.get("level", "N/A")))
+    description = html.escape(str(rule.get("description", "Tidak ada deskripsi")))
+    agent_name = html.escape(str(agent.get("name", "Unknown Host")))
+    agent_ip = html.escape(str(agent.get("ip", "Unknown IP")))
+    src_ip = html.escape(str(extract_src_ip(alert_json)))
+    timestamp = html.escape(str(alert_json.get("timestamp", "N/A")))
 
-    # 3. Ambil Chat ID Grup Telegram SOC
     if "|" in api_key:
         bot_token, chat_id = api_key.split("|", 1)
     else:
         bot_token = api_key
         chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
 
-    telegram_endpoint = hook_url or f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    bot_token = bot_token.strip()
+    chat_id = chat_id.strip()
 
-    # 4. Susun format pesan notifikasi untuk proses Triase Analis SOC
+    if not bot_token or not chat_id:
+        sys.stderr.write("[ERROR] BOT_TOKEN atau CHAT_ID Telegram kosong.\n")
+        sys.exit(1)
+
+    telegram_endpoint = (
+        hook_url.strip()
+        if hook_url.strip().startswith("https://api.telegram.org/")
+        else f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    )
+
     message_text = (
-        "🚨 *ITCORNER.ID SOC SECURITY ALERT* 🚨\n\n"
-        f"• *Rule ID:* `{rule_id}`\n"
-        f"• *Tingkat Keparahan (Level):* `{severity_level}`\n"
-        f"• *Sumber Kejadian (Agent):* `{agent_name} ({agent_ip})`\n"
-        f"• *IP Penyerang / Sumber:* `{src_ip}`\n"
-        f"• *Waktu Kejadian:* `{timestamp}`\n"
-        f"• *Ringkasan Event:* {description}\n\n"
-        "_Segera lakukan triase pada Wazuh Dashboard (10.10.40.2) & eskalasi Case ke TheHive (10.10.40.3)._"
+        "🚨 <b>ITCORNER.ID SOC SECURITY ALERT</b> 🚨\n\n"
+        f"• <b>Rule ID:</b> <code>{rule_id}</code>\n"
+        f"• <b>Tingkat Keparahan (Level):</b> <code>{severity_level}</code>\n"
+        f"• <b>Sumber Kejadian (Agent):</b> <code>{agent_name} ({agent_ip})</code>\n"
+        f"• <b>IP Penyerang / Sumber:</b> <code>{src_ip}</code>\n"
+        f"• <b>Waktu Kejadian:</b> <code>{timestamp}</code>\n"
+        f"• <b>Ringkasan Event:</b> {description}\n\n"
+        "<i>Segera lakukan triase pada Wazuh Dashboard (10.10.40.2) &amp; eskalasi Case ke TheHive (10.10.40.3).</i>"
     )
 
     payload = json.dumps({
         "chat_id": chat_id,
         "text": message_text,
-        "parse_mode": "Markdown",
+        "parse_mode": "HTML",
     }).encode("utf-8")
 
-    # 5. Kirim request HTTPS (TCP 443) ke Telegram Bot API
     req = urllib.request.Request(
         telegram_endpoint,
         data=payload,
@@ -67,9 +86,14 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
             response.read()
+    except urllib.error.HTTPError as err:
+        err_body = err.read().decode("utf-8", errors="replace")
+        sys.stderr.write(f"[ERROR] Telegram API HTTP {err.code}: {err_body}\n")
+        sys.exit(1)
     except urllib.error.URLError as err:
         sys.stderr.write(f"[ERROR] Gagal mengirim alert ke Telegram: {err}\n")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:

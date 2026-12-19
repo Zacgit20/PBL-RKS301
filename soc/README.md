@@ -1,22 +1,34 @@
-# Security Operations Center & Incident Response (`soc/`)
+# SOC, Wazuh SIEM & Incident Response (`soc/`)
 
-Direktori ini memuat seluruh aturan deteksi SIEM, integrasi alert real-time, orkestrasi respons insiden, dokumentasi Threat Matrix, dan folder bukti operasional SOC.
+Direktori ini memuat seluruh artefak pemantauan keamanan, deteksi, notifikasi, dan respons insiden pada **VLAN 40 — SOC Zone** (`soc-siem` `10.10.40.2` dan `soc-ir` `10.10.40.3`), mengacu pada **RPP Rev.4** (13 VM, BunkerWeb 1.6.20 WAF, Hybrid Honeypot).
 
-**Penanggung Jawab:** Nur Arsyika Juana (NIM: 4332511023) — Security Analyst, SIEM Admin & Incident Responder  
-**Acuan:** RPP Rev.4 (13 VM, 12 skenario Threat Matrix, 18 rule kustom Wazuh)
+---
 
 ## Struktur Direktori
 
 ```text
 soc/
-├── wazuh/
-│   ├── local_rules.xml                   # 18 aturan kustom Wazuh (100101–100118, termasuk Cowrie & OpenCanary)
-│   ├── custom-telegram.py                # Skrip integrasi alert kritis (Level >= 10) ke Telegram Bot API
-│   └── ossec_telegram_integration.conf   # Blok konfigurasi <integration> untuk /var/ossec/etc/ossec.conf
-├── soc-ir/
-│   └── docker-compose.yml                # Stack TheHive, Cortex, MISP untuk soc-ir (10.10.40.3, 8 GB RAM)
+├── wazuh/                                 # Aturan & integrasi Wazuh Manager (10.10.40.2)
+│   ├── local_rules.xml                    # 18 rule kustom (100101–100118) + helper (100120–100123)
+│   ├── custom-telegram.py                 # Integrasi Telegram Bot API (HTML parse mode, extract_src_ip)
+│   ├── ossec_telegram_integration.conf    # Blok ossec.conf Telegram (Level >= 10)
+│   ├── custom-w2thive                     # Integrasi otomatis Wazuh -> TheHive 5 REST API (/api/v1/alert)
+│   └── ossec_thehive_integration.conf     # Blok ossec.conf TheHive 5 (Level >= 10)
+├── soc-ir/                                # Stack terverifikasi VM-09 SOC-IR (10.10.40.3)
+│   ├── README.md                          # Panduan lengkap TheHive 5.4, Cortex 3.1.1, MISP 3.0
+│   ├── thehive-cortex/                    # docker-compose.yml & template config TheHive/Cortex
+│   ├── misp/                              # override docker-compose & .env.example MISP 3.0
+│   ├── incident-response/                 # IR-RUNBOOK, PLAYBOOKS-TH01-TH12, FP tuning, template PIR/TheHive
+│   └── scripts/                           # tailscale-mss-clamp.sh & systemd service (MTU 1280 / MSS 1240)
 ├── docs/
-│   ├── threat_matrix_soc.md              # Pemetaan log 13 VM + 12 skenario TH-01..TH-12
-│   └── ir_runbook.md                     # SOP Incident Response (NIST SP 800-61 Rev.2) & FP tuning
-└── evidence/                             # Bukti screenshot alert Wazuh, Telegram, TheHive Case, TTY playlog
+│   └── threat_matrix_soc.md               # Pemetaan log 13 VM & 12 skenario ancaman (TH-01..TH-12)
+└── evidence/                              # Bukti alert Wazuh, Telegram, TheHive, Cortex, MISP, Honeypot
 ```
+
+---
+
+## Referensi Cepat
+
+- **Aturan Kustom Wazuh (`100101–100118`):** [`wazuh/local_rules.xml`](wazuh/local_rules.xml) (rule `100101` mengacu `if_sid 31333` dari `/var/log/bunkerweb/error.log`).
+- **Threat Matrix 12 Skenario:** [`docs/threat_matrix_soc.md`](docs/threat_matrix_soc.md).
+- **Runbook & Playbook IR TH-01..TH-12:** [`soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).

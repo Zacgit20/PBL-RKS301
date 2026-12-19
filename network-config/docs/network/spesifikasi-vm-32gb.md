@@ -16,14 +16,14 @@ Seluruh 13 VM dijalankan secara **serentak** pada PC Lab berspesifikasi RAM 32 G
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 01 | `fw-edge` (OPNsense Edge) | Perimeter / Transit / DMZ | - | `10.10.1.1/30` | OPNsense (FreeBSD) | 2 | 1 | Thin | Router Edge, NAT, Tailscale Subnet Router, Suricata IDS/IPS |
 | 02 | `fw-internal` (OPNsense Internal) | Transit / Internal | - | `10.10.1.2/30` | OPNsense (FreeBSD) | 2 | 1 | Thin | Inter-VLAN Routing (VLAN 20–60), Static Return Route, Suricata IDS/IPS |
-| 03 | `web-server` (Web/App Server) | DMZ | 10 | `10.10.10.2/29` | Ubuntu 24.04.3 LTS | 2 | 4 | `7.4 / 16 GB` | BunkerWeb WAF (berbasis Nginx TLS & ModSecurity/OWASP CRS), Flask, Gunicorn, Docker |
+| 03 | `web-server` (Web/App Server) | DMZ | 10 | `10.10.10.2/29` | Ubuntu 24.04.3 LTS | 2 | 4 | `7.4 / 16 GB` | BunkerWeb 1.6.20 Linux Native WAF (ModSecurity/OWASP CRS), Flask, Gunicorn, Docker |
 | 04 | `honeypot-server` (Honeypot Sensor) | DMZ | 10 | `10.10.10.3/29` | Ubuntu 24.04.3 LTS | 2 | 1 | `5.9 / 10 GB` | Hybrid Honeypot (Cowrie SSH/Telnet + OpenCanary); container limit `<= 512 MB`; SSH admin port `22222` |
 | 05 | `mgmt-server` (Management + Runner) | DevOps & Management | 20 | `10.10.20.2/29` | Ubuntu 24.04.3 LTS | 2 | 2 | `8.3 / 18 GB` | Jumpbox Admin, GitHub Actions Self-Hosted Runner *(disesuaikan dari 4 GB ke 2 GB)* |
 | 06 | `DC01` (Windows Server) | DevOps & Management | 20 | `10.10.20.3/29` | Windows Server 2025 Std Eval | 1 | 2 | `26.4 / 62.3 GB` | Active Directory Domain Services (AD DS) & DNS Internal |
 | 07 | `db-server` (Database Server) | Server/Data | 30 | `10.10.30.2/29` | Ubuntu 24.04.3 LTS | 2 | 2 | `3.8 / 10 GB` | PostgreSQL 15 Relational Database Server |
 | 08 | `db-backup` (Backup Server) | Server/Data | 30 | `10.10.30.3/29` | Ubuntu 24.04.3 LTS | 2 | 1 | `3.3 / 10 GB` | Restic REST Server mode `--append-only` *(disesuaikan dari 2 GB ke 1 GB)* |
 | 09 | `soc-siem` (Wazuh SIEM) | SOC Zone | 40 | `10.10.40.2/29` | Ubuntu 24.04.3 LTS | 2 | 6 | `31 / 57 GB` | Wazuh Manager, OpenSearch Indexer, Wazuh Dashboard *(dinaikkan dari 4 GB ke 6 GB)* |
-| 10 | `soc-ir` (SOC-IR Stack) | SOC Zone | 40 | `10.10.40.3/29` | Ubuntu 24.04.3 LTS | 4 | 8 | `22 / 97 GB` | TheHive, Cortex, MISP (Docker) *(disesuaikan dari 12 GB ke 8 GB)* |
+| 10 | `soc-ir` (SOC-IR Stack) | SOC Zone | 40 | `10.10.40.3/29` | Ubuntu 24.04.3 LTS | 4 | 8 | `22 / 97 GB` | TheHive 5.4 (`localfs`), Cortex 3.1.1-1, MISP 3.0 (10 container Docker; aktual ~6.3 GiB) *(disesuaikan dari 12 GB ke 8 GB)* |
 | 11 | `win-client` (Windows 11) | Internal Client | 50 | `10.10.50.10/27` | Windows 11 | 2 | 4 | `40–60 GB` *(target)* | Endpoint Client domain join (AD DS), Sysmon, Wazuh Agent |
 | 12 | `ubuntu-client` (Ubuntu Client) | Internal Client | 50 | `10.10.50.20/27` | Ubuntu Desktop/Lite | 1 | 2 | `20–32 GB` *(target)* | Endpoint Linux Client untuk pengujian browsing & autentikasi |
 | 13 | `kali` (Kali Linux) | Security Testing | 60 | `10.10.60.2/29` | Kali GNU/Linux Rolling | 4 | 2 | `16 / 79 GB` | Host penetrasi terkontrol (Nmap, Nikto, SQLmap, Hydra) |
@@ -40,7 +40,7 @@ Sesuai **Tabel 9 RPP Rev.4**, seluruh 13 VM dapat dijalankan secara serentak pad
 | Komponen / Layer | Konfigurasi Optimasi Memori | Target Dampak |
 | --- | --- | --- |
 | **Wazuh SIEM (`10.10.40.2`)** | Alokasi RAM 6 GB, *tuning* JVM Heap OpenSearch Indexer terkontrol, dan kebijakan retensi indeks ISM 7 hari | Mencegah tekanan memori (sebelumnya `3.0 / 3.8 GiB` / ~79%) dan lonjakan watermark disk saat seluruh agent aktif serentak |
-| **SOC-IR Stack (`10.10.40.3`)** | Alokasi RAM 8 GB dan pembatasan `mem_limit` pada container Docker TheHive, Cortex, dan MISP di `docker-compose.yml` | Menjaga pemakaian memori stack IR terkendali saat aktif bersamaan dengan Wazuh SIEM (`6.9 GiB` terukur saat pengujian awal) |
+| **SOC-IR Stack (`10.10.40.3`)** | Alokasi RAM 8 GB + Swap; **TheHive 5.4** (`localfs`, Cassandra 4.1, Elasticsearch 7.17 shared), **Cortex 3.1.1-1**, dan **MISP 3.0** (10 container Docker) dengan `mem_limit` pada `soc/soc-ir/thehive-cortex/docker-compose.yml` & `soc/soc-ir/misp/docker-compose.override.yml` | Konsumsi aktual seluruh stack terverifikasi stabil di **~6.3 GiB** (`6.9 GiB` peak pengujian awal) |
 | **Honeypot Sensor (`10.10.10.3`)** | Ubuntu 24.04.3 LTS minimal (1 GB RAM) dengan `mem_limit` 256 MB untuk Cowrie dan 256 MB untuk OpenCanary | Total penggunaan container `<= 512 MB` (`460 MiB` terukur pada pengujian awal) |
 | **Management & Backup (`10.10.20.2`, `10.10.30.3`)** | Penyesuaian alokasi RAM sesuai kebutuhan aktual (`mgmt-server` 2 GB, `db-backup` 1 GB) | Membebaskan 3 GB RAM dari beban berlebih untuk dialokasikan ke `soc-siem` (+2 GB) dan cadangan host |
 | **VMware Host & Guest (13 VM)** | Disk *thin provisioning*, alokasi memori dinamis hypervisor terkendali, serta server Linux CLI tanpa GUI | Seluruh 13 VM beroperasi serentak stabil pada PC Lab 32 GB tanpa memicu OOM |
