@@ -30,3 +30,6 @@ Flask-Mail==0.10.0
 # Transaction report export
 reportlab==5.1.2
 openpyxl==3.1.5
+
+# HTTP client (Midtrans Snap API)
+requests==2.34.2

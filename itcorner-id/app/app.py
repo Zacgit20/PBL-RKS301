@@ -40,6 +40,13 @@ app.config["SESSION_COOKIE_SECURE"] = (
 )
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+# Validasi Host header (defense-in-depth di lapisan Flask)
+_default_trusted_hosts = "itcorner.id,127.0.0.1,localhost"
+_trusted_hosts_raw = os.getenv("TRUSTED_HOSTS", _default_trusted_hosts)
+app.config["TRUSTED_HOSTS"] = [
+    host.strip() for host in _trusted_hosts_raw.split(",") if host.strip()
+]
+
 # Konfigurasi upload gambar produk
 # Maksimal request 2,5 MB: file 2 MB + ruang overhead multipart.
 app.config["MAX_CONTENT_LENGTH"] = (2 * 1024 * 1024) + (512 * 1024)
@@ -141,6 +148,22 @@ app.config["MAIL_USERNAME"] = (os.getenv("MAIL_USERNAME") or "").strip() or None
 app.config["MAIL_PASSWORD"] = (os.getenv("MAIL_PASSWORD") or "").strip() or None
 app.config["MAIL_DEFAULT_SENDER"] = (os.getenv("MAIL_DEFAULT_SENDER") or "").strip() or None
 
+# ==========================================
+# KONFIGURASI MIDTRANS SNAP (SANDBOX / OPSIONAL)
+# ==========================================
+app.config["MIDTRANS_ENABLED"] = (
+    os.getenv("MIDTRANS_ENABLED", "false").strip().lower() == "true"
+)
+app.config["MIDTRANS_IS_PRODUCTION"] = (
+    os.getenv("MIDTRANS_IS_PRODUCTION", "false").strip().lower() == "true"
+)
+app.config["MIDTRANS_SERVER_KEY"] = (
+    os.getenv("MIDTRANS_SERVER_KEY") or ""
+).strip()
+app.config["MIDTRANS_CLIENT_KEY"] = (
+    os.getenv("MIDTRANS_CLIENT_KEY") or ""
+).strip()
+
 
 db.init_app(app)
 migrate.init_app(app, db)
@@ -170,10 +193,11 @@ def register_error_handlers(target_app):
     @target_app.errorhandler(CSRFError)
     def handle_csrf_error(error):
         current_app.logger.warning(
-            "CSRF VALIDATION FAILED: path=%s, user_id=%s, IP=%s",
+            "CSRF VALIDATION FAILED: path=%s, user_id=%s, IP=%s, reason=%s",
             request.path,
             session.get("user_id"),
-            request.remote_addr
+            request.remote_addr,
+            getattr(error, "description", None) or "unknown",
         )
         return (
             "Permintaan tidak valid (CSRF token tidak cocok atau kedaluwarsa).",
