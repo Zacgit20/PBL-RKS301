@@ -127,6 +127,9 @@
 
     <!-- TEMPAT KONTEN DINAMIS -->
     <main class="flex-grow">
+        <div class="max-w-7xl mx-auto px-4 pt-4 empty:hidden">
+            {% include "partials/flash_messages.html" %}
+        </div>
         {% block content %}{% endblock %}
     </main>
 

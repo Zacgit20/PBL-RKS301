@@ -48,6 +48,7 @@
                 <h2 class="text-3xl font-bold text-slate-900 mb-2">Selamat datang kembali.</h2>
                 <p class="text-slate-500 text-xs mb-8">Masuk untuk melanjutkan belanja dan melihat pesanan Anda.</p>
 
+                {% include "partials/flash_messages.html" %}
 
                 <form action="{{ url_for('auth.login') }}" method="POST" class="space-y-5">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -63,19 +63,6 @@
             <!-- INFORMASI PRIBADI DINAMIS -->
             <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
                 <h2 class="text-sm font-bold text-slate-900 mb-4">Informasi pribadi</h2>
-                
-                {% with messages = get_flashed_messages(with_categories=true) %}
-                    {% for category, message in messages %}
-                        <div class="mb-4 px-4 py-3 rounded-xl text-xs font-medium
-                            {% if category == 'success' %}
-                                bg-emerald-50 text-emerald-700 border border-emerald-200
-                            {% else %}
-                                bg-red-50 text-red-700 border border-red-200
-                            {% endif %}">
-                            {{ message }}
-                        </div>
-                    {% endfor %}
-                {% endwith %}
 
                 <form method="POST"
                       action="{{ url_for('customer.profile') }}"

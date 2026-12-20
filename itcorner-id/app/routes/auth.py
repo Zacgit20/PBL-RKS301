@@ -27,6 +27,7 @@ from flask_limiter.util import get_remote_address
 from flask_mail import Message
 from app.models import User, ActivationRequest, PasswordResetToken
 from app.forms.auth_forms import LoginForm, RegisterForm, ResetPasswordForm
+from app.utils.email_service import send_registration_email
 
 
 auth_bp = Blueprint('auth', __name__)
@@ -247,6 +248,12 @@ def register():
             request.remote_addr
         )
 
+        send_registration_email(new_user)
+
+        flash(
+            "Registrasi berhasil. Silakan masuk menggunakan akun Anda.",
+            "success"
+        )
         return redirect(url_for('auth.login'))
 
     elif request.method == 'POST':
