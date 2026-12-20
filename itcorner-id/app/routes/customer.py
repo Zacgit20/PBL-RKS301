@@ -8,7 +8,8 @@ from flask import (
     session,
     request,
     jsonify,
-    flash
+    flash,
+    send_file
 )
 
 from pathlib import Path
@@ -17,12 +18,30 @@ from uuid import uuid4
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from app.extensions import db, limiter
+from app.extensions import db, limiter, csrf
 from app.models import (
     Product, User, UserAddress, Order, OrderItem,
-    Payment, PaymentProof, ProductReview
+    OrderCancellationRequest, Payment, PaymentProof, ProductReview
 )
 from app.utils import format_rupiah
+from app.utils.cancellations import (
+    CANCELLATION_REASON_CATEGORIES,
+    evaluate_cancellation_eligibility,
+    restore_order_stock_once,
+)
+from app.utils.midtrans_service import (
+    MIDTRANS_PAYMENT_METHOD,
+    MidtransServiceError,
+    apply_midtrans_notification,
+    create_snap_transaction,
+    get_midtrans_snap_js_url,
+    is_midtrans_available,
+)
+from app.utils.notifications import (
+    build_order_notification,
+    get_customer_order_notifications,
+)
+from app.utils.invoice_pdf import generate_order_invoice_pdf
 
 
 customer_bp = Blueprint('customer', __name__)
@@ -788,7 +807,8 @@ def checkout():
             shipping_fee=SHIPPING_FEE,
             total=total,
             current_user=db.session.get(User, session['user_id']),
-            saved_addresses=saved_addresses
+            saved_addresses=saved_addresses,
+            midtrans_enabled=is_midtrans_available()
         )
 
     # Pastikan akun masih aktif
@@ -898,6 +918,8 @@ def checkout():
         "Transfer Mandiri",
         "Transfer BRI"
     }
+    if is_midtrans_available():
+        allowed_payment_methods.add(MIDTRANS_PAYMENT_METHOD)
 
     if payment_method not in allowed_payment_methods:
         flash("Metode pembayaran tidak valid.", "danger")
@@ -1045,6 +1067,47 @@ def checkout():
 
     session.modified = True
 
+    if payment_method == MIDTRANS_PAYMENT_METHOD:
+        try:
+            order_obj = db.session.get(Order, order_id)
+            payment_obj = Payment.query.filter_by(
+                order_id=order_id,
+                user_id=user.id
+            ).first()
+            snap_data = create_snap_transaction(
+                order=order_obj,
+                user=user,
+                server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+                is_production=bool(
+                    current_app.config.get("MIDTRANS_IS_PRODUCTION")
+                ),
+                finish_url=url_for(
+                    "customer.order_detail",
+                    order_id=order_id,
+                    _external=True
+                ),
+            )
+            if payment_obj is not None:
+                payment_obj.snap_token = snap_data["token"]
+                payment_obj.snap_redirect_url = snap_data.get("redirect_url")
+                db.session.commit()
+
+            flash(
+                "Pesanan berhasil dibuat. Silakan selesaikan pembayaran melalui Midtrans Snap.",
+                "success"
+            )
+            return redirect(
+                url_for("customer.order_detail", order_id=order_id, pay=1)
+            )
+        except MidtransServiceError:
+            db.session.rollback()
+            flash(
+                "Pesanan berhasil dibuat, tetapi sesi Midtrans Snap belum dapat dimuat. "
+                "Silakan klik tombol bayar pada halaman Detail Pesanan.",
+                "warning"
+            )
+            return redirect(url_for("customer.order_detail", order_id=order_id))
+
     flash("Pesanan berhasil dibuat. Silakan lanjutkan proses pembayaran.", "success")
     return redirect(url_for('customer.orders'))
 
@@ -1072,6 +1135,13 @@ def upload_payment_proof(order_id):
         user_id=user.id
     ).first_or_404()
 
+    if order.status != 'Menunggu Pembayaran':
+        flash(
+            "Bukti pembayaran hanya dapat diunggah untuk pesanan berstatus Menunggu Pembayaran.",
+            "warning"
+        )
+        return redirect(url_for('customer.order_detail', order_id=order.id))
+
     payment = (
         Payment.query
         .filter_by(order_id=order.id, user_id=user.id)
@@ -1081,6 +1151,13 @@ def upload_payment_proof(order_id):
 
     if payment is None:
         flash("Data pembayaran tidak ditemukan.", "danger")
+        return redirect(url_for('customer.order_detail', order_id=order.id))
+
+    if payment.method == MIDTRANS_PAYMENT_METHOD:
+        flash(
+            "Pesanan dengan metode Midtrans Snap tidak menggunakan unggah bukti transfer manual.",
+            "warning"
+        )
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
     if payment.status not in ('Menunggu Pembayaran', 'Ditolak'):
@@ -1216,6 +1293,7 @@ def orders():
     order_ids = [order.id for order in user_orders]
 
     payment_map = {}
+    cancel_map = {}
     if order_ids:
         user_payments = Payment.query.filter(
             Payment.user_id == user.id,
@@ -1223,10 +1301,27 @@ def orders():
         ).all()
         payment_map = {payment.order_id: payment for payment in user_payments}
 
+        user_cancels = (
+            OrderCancellationRequest.query
+            .filter(
+                OrderCancellationRequest.user_id == user.id,
+                OrderCancellationRequest.order_id.in_(order_ids)
+            )
+            .order_by(
+                OrderCancellationRequest.created_at.desc(),
+                OrderCancellationRequest.id.desc()
+            )
+            .all()
+        )
+        for cancel_req in user_cancels:
+            if cancel_req.order_id not in cancel_map:
+                cancel_map[cancel_req.order_id] = cancel_req
+
     payments = []
 
     for order in user_orders:
         payment = payment_map.get(order.id)
+        latest_cancel = cancel_map.get(order.id)
         items = order.items
         first_item = items[0] if items else None
 
@@ -1258,23 +1353,32 @@ def orders():
                     'subtotal': format_rupiah(item_subtotal)
                 })
 
+        display_status = (
+            "Dibatalkan"
+            if order.status == "Dibatalkan"
+            else (payment.status if payment else order.status)
+        )
         payments.append({
             'id': order.id,
             'date': order.created_at.strftime("%d %b %Y")
                     if order.created_at else "-",
             'amount': format_rupiah(order.total_amount),
-            'status': payment.status if payment else order.status,
+            'status': display_status,
+            'order_status': order.status,
+            'cancel_status': latest_cancel.status if latest_cancel else None,
             'method': payment.method if payment else "-",
             'product_name': product_name,
             'items': items_summary
         })
 
     latest_payment = payments[0] if payments else None
+    order_notifications = get_customer_order_notifications(user.id)
 
     return render_template(
         'orders.html',
         payments=payments,
-        latest_payment=latest_payment
+        latest_payment=latest_payment,
+        order_notifications=order_notifications
     )
 
 
@@ -1639,6 +1743,21 @@ def order_detail(order_id):
             .first()
         )
 
+    latest_cancel = (
+        OrderCancellationRequest.query
+        .filter_by(order_id=order.id, user_id=user.id)
+        .order_by(
+            OrderCancellationRequest.created_at.desc(),
+            OrderCancellationRequest.id.desc()
+        )
+        .first()
+    )
+    cancel_eligibility = evaluate_cancellation_eligibility(
+        order,
+        payment=payment,
+        latest_cancel=latest_cancel
+    )
+
     items_data = []
     subtotal_amount = Decimal("0")
 
@@ -1660,11 +1779,25 @@ def order_detail(order_id):
             "subtotal": format_rupiah(item_subtotal)
         })
 
+    order_notification = build_order_notification(
+        order,
+        payment=payment,
+        latest_proof=latest_proof,
+        latest_cancel=latest_cancel
+    )
+
+    midtrans_enabled = is_midtrans_available()
+    is_midtrans_prod = bool(current_app.config.get("MIDTRANS_IS_PRODUCTION"))
+
     return render_template(
         "order_detail.html",
         order=order,
         payment=payment,
         latest_proof=latest_proof,
+        latest_cancel=latest_cancel,
+        cancel_eligibility=cancel_eligibility,
+        cancellation_reasons=CANCELLATION_REASON_CATEGORIES,
+        order_notification=order_notification,
         items_data=items_data,
         subtotal_amount=format_rupiah(subtotal_amount),
         shipping_fee=format_rupiah(order.shipping_fee),
@@ -1672,5 +1805,271 @@ def order_detail(order_id):
         order_date=(
             order.created_at.strftime("%d %b %Y, %H:%M")
             if order.created_at else "-"
-        )
+        ),
+        midtrans_enabled=midtrans_enabled,
+        midtrans_client_key=(
+            current_app.config.get("MIDTRANS_CLIENT_KEY", "")
+            if midtrans_enabled else ""
+        ),
+        midtrans_snap_js_url=(
+            get_midtrans_snap_js_url(is_production=is_midtrans_prod)
+            if midtrans_enabled else ""
+        ),
+        auto_open_snap=(request.args.get("pay") == "1")
     )
+
+
+@customer_bp.route('/orders/<string:order_id>/invoice', methods=['GET'])
+def download_order_invoice(order_id):
+    if 'user_id' not in session:
+        flash("Silakan login terlebih dahulu.", "warning")
+        return redirect(url_for('auth.login'))
+
+    user = db.session.get(User, session['user_id'])
+
+    if user is None or user.status != 'Aktif':
+        session.clear()
+        flash("Akun tidak valid atau tidak aktif.", "warning")
+        return redirect(url_for('auth.login'))
+
+    order = Order.query.filter(
+        Order.id == order_id,
+        Order.user_id == user.id
+    ).first_or_404()
+
+    payment = Payment.query.filter(
+        Payment.order_id == order.id,
+        Payment.user_id == user.id
+    ).first()
+
+    pdf_buffer = generate_order_invoice_pdf(order, user, payment)
+
+    return send_file(
+        pdf_buffer,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"nota-{order.id}.pdf"
+    )
+
+
+@customer_bp.route('/orders/<string:order_id>/cancel', methods=['POST'])
+def cancel_order(order_id):
+    if 'user_id' not in session:
+        flash("Silakan login terlebih dahulu.", "warning")
+        return redirect(url_for('auth.login'))
+
+    user = db.session.get(User, session['user_id'])
+
+    if user is None or user.status != 'Aktif':
+        session.clear()
+        flash("Akun tidak valid atau tidak aktif.", "warning")
+        return redirect(url_for('auth.login'))
+
+    reason_category = request.form.get("reason_category", "").strip()
+    reason_detail = request.form.get("reason_detail", "").strip()
+
+    if reason_category not in CANCELLATION_REASON_CATEGORIES:
+        flash("Kategori alasan pembatalan tidak valid.", "danger")
+        return redirect(url_for('customer.order_detail', order_id=order_id))
+
+    if reason_category == "Lainnya" and not reason_detail:
+        flash(
+            "Penjelasan wajib diisi jika memilih alasan Lainnya.",
+            "danger"
+        )
+        return redirect(url_for('customer.order_detail', order_id=order_id))
+
+    if len(reason_detail) > 500:
+        flash("Penjelasan pembatalan maksimal 500 karakter.", "danger")
+        return redirect(url_for('customer.order_detail', order_id=order_id))
+
+    try:
+        order = (
+            Order.query
+            .filter(Order.id == order_id, Order.user_id == user.id)
+            .with_for_update()
+            .first_or_404()
+        )
+
+        payment = (
+            Payment.query
+            .filter(Payment.order_id == order.id, Payment.user_id == user.id)
+            .with_for_update()
+            .first()
+        )
+
+        latest_cancel = (
+            OrderCancellationRequest.query
+            .filter_by(order_id=order.id, user_id=user.id)
+            .order_by(
+                OrderCancellationRequest.created_at.desc(),
+                OrderCancellationRequest.id.desc()
+            )
+            .with_for_update()
+            .first()
+        )
+
+        eligibility = evaluate_cancellation_eligibility(
+            order,
+            payment=payment,
+            latest_cancel=latest_cancel
+        )
+
+        if not eligibility["can_cancel"]:
+            db.session.rollback()
+            flash(
+                eligibility["reason"] or "Pesanan tidak dapat dibatalkan.",
+                "warning"
+            )
+            return redirect(url_for('customer.order_detail', order_id=order.id))
+
+        previous_status = order.status
+
+        if eligibility["mode"] == "auto":
+            cancel_request = OrderCancellationRequest(
+                order_id=order.id,
+                user_id=user.id,
+                reason_category=reason_category,
+                reason_detail=reason_detail or None,
+                previous_order_status=previous_status,
+                status="Dibatalkan Otomatis",
+                stock_restored=False,
+            )
+            db.session.add(cancel_request)
+            order.status = "Dibatalkan"
+            if payment is not None and payment.status != "Disetujui":
+                payment.status = "Dibatalkan"
+            restore_order_stock_once(order, cancel_request)
+            db.session.commit()
+
+            current_app.logger.info(
+                "ORDER AUTO CANCELLED: user_id=%s, order_id=%s, IP=%s",
+                user.id,
+                order.id,
+                request.remote_addr
+            )
+            flash(
+                "Pesanan berhasil dibatalkan secara otomatis dan stok telah dikembalikan.",
+                "success"
+            )
+        else:
+            cancel_request = OrderCancellationRequest(
+                order_id=order.id,
+                user_id=user.id,
+                reason_category=reason_category,
+                reason_detail=reason_detail or None,
+                previous_order_status=previous_status,
+                status="Menunggu Persetujuan",
+                stock_restored=False,
+            )
+            db.session.add(cancel_request)
+            db.session.commit()
+
+            current_app.logger.info(
+                "ORDER CANCELLATION REQUESTED: user_id=%s, order_id=%s, IP=%s",
+                user.id,
+                order.id,
+                request.remote_addr
+            )
+            flash(
+                "Permintaan pembatalan berhasil dikirim dan menunggu persetujuan Admin.",
+                "success"
+            )
+
+    except Exception as exc:
+        if getattr(exc, "code", None) == 404:
+            raise
+        db.session.rollback()
+        current_app.logger.exception(
+            "ORDER CANCELLATION FAILED: user_id=%s, order_id=%s, IP=%s",
+            user.id,
+            order_id,
+            request.remote_addr
+        )
+        flash("Permintaan pembatalan gagal diproses. Silakan coba kembali.", "danger")
+
+    return redirect(url_for('customer.order_detail', order_id=order_id))
+
+
+@customer_bp.route('/orders/<string:order_id>/midtrans/token', methods=['POST'])
+def create_midtrans_snap_token(order_id):
+    """Buat atau ambil ulang Snap Token untuk pesanan Midtrans milik customer."""
+    if 'user_id' not in session:
+        return jsonify({"error": "Silakan login terlebih dahulu."}), 401
+
+    user = db.session.get(User, session['user_id'])
+    if user is None or user.status != 'Aktif':
+        session.clear()
+        return jsonify({"error": "Akun tidak valid atau tidak aktif."}), 401
+
+    if not is_midtrans_available():
+        return jsonify({"error": "Pembayaran Midtrans belum diaktifkan."}), 503
+
+    order = Order.query.filter(
+        Order.id == order_id,
+        Order.user_id == user.id
+    ).first_or_404()
+
+    payment = Payment.query.filter(
+        Payment.order_id == order.id,
+        Payment.user_id == user.id
+    ).first()
+
+    if payment is None or payment.method != MIDTRANS_PAYMENT_METHOD:
+        return jsonify({"error": "Pesanan ini tidak menggunakan metode Midtrans Snap."}), 400
+
+    if order.status != 'Menunggu Pembayaran':
+        return jsonify({"error": "Status pesanan tidak memungkinkan pembayaran ulang."}), 400
+
+    if payment.status == 'Ditolak':
+        return jsonify({
+            "error": "Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa. Silakan buat pesanan baru."
+        }), 400
+
+    if payment.status != 'Menunggu Pembayaran':
+        return jsonify({"error": "Status pembayaran tidak memungkinkan pembayaran ulang."}), 400
+
+    pending_cancel = OrderCancellationRequest.query.filter_by(
+        order_id=order.id,
+        status='Menunggu Persetujuan'
+    ).first()
+    if pending_cancel is not None:
+        return jsonify({"error": "Pesanan memiliki permintaan pembatalan yang menunggu Admin."}), 400
+
+    if payment.snap_token and payment.status == 'Menunggu Pembayaran':
+        return jsonify({
+            "snap_token": payment.snap_token,
+            "redirect_url": payment.snap_redirect_url,
+        }), 200
+
+    try:
+        snap_data = create_snap_transaction(
+            order=order,
+            user=user,
+            server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+            is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
+            finish_url=url_for("customer.order_detail", order_id=order.id, _external=True),
+        )
+        payment.snap_token = snap_data["token"]
+        payment.snap_redirect_url = snap_data.get("redirect_url")
+        db.session.commit()
+        return jsonify({
+            "snap_token": payment.snap_token,
+            "redirect_url": payment.snap_redirect_url,
+        }), 200
+    except MidtransServiceError as exc:
+        db.session.rollback()
+        return jsonify({"error": str(exc)}), 502
+
+
+@customer_bp.route('/payments/midtrans/notification', methods=['POST'])
+@csrf.exempt
+def midtrans_notification_webhook():
+    """Webhook resmi notifikasi server-to-server Midtrans."""
+    payload = request.get_json(silent=True)
+    server_key = current_app.config.get("MIDTRANS_SERVER_KEY", "")
+    status_code, message = apply_midtrans_notification(payload, server_key)
+    return jsonify({
+        "status": "ok" if status_code == 200 else "error",
+        "message": message,
+    }), status_code

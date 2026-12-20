@@ -49,6 +49,33 @@
         <!-- KOLOM KANAN: Daftar Pesanan & Detail Pesanan Terpilih -->
         <div class="lg:col-span-3 space-y-8">
 
+            {% if order_notifications %}
+            <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-3" data-order-notifications="true">
+                <h2 class="text-sm font-bold text-slate-900">Notifikasi Aktivitas Pesanan</h2>
+                <div class="space-y-2.5">
+                    {% for notif in order_notifications %}
+                    <a href="{{ url_for('customer.order_detail', order_id=notif.order_id) }}"
+                       class="block rounded-xl border px-4 py-3 text-xs transition hover:opacity-90
+                       {% if notif.category == 'success' %}
+                           bg-emerald-50 border-emerald-200 text-emerald-800
+                       {% elif notif.category == 'danger' %}
+                           bg-rose-50 border-rose-200 text-rose-800
+                       {% elif notif.category == 'warning' %}
+                           bg-amber-50 border-amber-200 text-amber-800
+                       {% else %}
+                           bg-blue-50 border-blue-200 text-blue-800
+                       {% endif %}">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold">{{ notif.title }}</span>
+                            <span class="text-[11px] opacity-75 whitespace-nowrap">{{ notif.timestamp }}</span>
+                        </div>
+                        <p class="mt-1">{{ notif.message }}</p>
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
             <!-- CARD 1: Tabel Daftar Pesanan -->
             <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-6">
 
@@ -71,10 +98,15 @@
                                 <td class="py-3.5 px-3 text-slate-500">{{ payment.date }}</td>
                                 <td class="py-3.5 px-3 font-semibold text-slate-900">{{ payment.amount }}</td>
                                 <td class="py-3.5 px-3">
-                                    <span class="inline-flex items-center gap-1.5 font-bold {% if payment.status == 'Disetujui' %}text-emerald-600{% elif payment.status == 'Ditolak' %}text-red-600{% else %}text-amber-600{% endif %}">
-                                        <span class="w-1.5 h-1.5 rounded-full {% if payment.status == 'Disetujui' %}bg-emerald-500{% elif payment.status == 'Ditolak' %}bg-red-500{% else %}bg-amber-500{% endif %}"></span>
+                                    <span class="inline-flex items-center gap-1.5 font-bold {% if payment.status == 'Disetujui' %}text-emerald-600{% elif payment.status in ('Ditolak', 'Dibatalkan') %}text-rose-600{% else %}text-amber-600{% endif %}">
+                                        <span class="w-1.5 h-1.5 rounded-full {% if payment.status == 'Disetujui' %}bg-emerald-500{% elif payment.status in ('Ditolak', 'Dibatalkan') %}bg-rose-500{% else %}bg-amber-500{% endif %}"></span>
                                         {{ payment.status }}
                                     </span>
+                                    {% if payment.cancel_status == 'Menunggu Persetujuan' and payment.order_status != 'Dibatalkan' %}
+                                    <span class="mt-1 block text-[10px] font-semibold text-amber-700">
+                                        Menunggu Persetujuan Pembatalan
+                                    </span>
+                                    {% endif %}
                                 </td>
 
 <td class="py-3.5 px-3 text-right">
