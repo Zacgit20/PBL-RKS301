@@ -1,7 +1,7 @@
 
 import logging
-
 import os
+import re
 import uuid
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
@@ -34,9 +34,11 @@ from app.models import (
     User,
     Order,
     OrderItem,
+    OrderCancellationRequest,
     ActivationRequest
 )
 from app.utils import format_rupiah, get_current_date_indo, escape_ilike_pattern
+from app.utils.cancellations import restore_order_stock_once
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -330,7 +332,7 @@ def admin_products():
         selected_stock = request.args.get('stock', 'all')
 
         allowed_categories = {
-            'Laptop', 'Aksessori', 'Monitor', 'Komponen', 'Audio'
+            'Laptop', 'Aksesori', 'Monitor', 'Komponen', 'Audio'
         }
         allowed_stock = {'all', 'available', 'low', 'empty'}
 
@@ -406,6 +408,35 @@ def admin_products():
         logging.exception("ERROR: Gagal mengambil daftar produk dari database")
         flash("Terjadi kesalahan saat mengambil data produk.", "error")
         return redirect(url_for('admin.admin_dashboard'))
+
+
+_PRICE_INT_RE = re.compile(r'^\d+$')
+_PRICE_DEC_DOT_RE = re.compile(r'^\d+\.\d{1,2}$')
+_PRICE_THOUSAND_DOT_RE = re.compile(r'^\d{1,3}(?:\.\d{3})+$')
+_PRICE_THOUSAND_COMMA_DEC_RE = re.compile(r'^\d{1,3}(?:\.\d{3})+,\d{1,2}$')
+_PRICE_COMMA_DEC_RE = re.compile(r'^\d+,\d{1,2}$')
+
+
+def parse_idr_price(raw_value: str) -> Decimal:
+    """Parse input harga Rupiah tanpa menghapus titik desimal yang sah."""
+    cleaned = (raw_value or '').strip()
+    cleaned = cleaned.replace('Rp', '').replace('rp', '').replace(' ', '')
+    if not cleaned:
+        raise InvalidOperation
+
+    if _PRICE_INT_RE.match(cleaned) or _PRICE_DEC_DOT_RE.match(cleaned):
+        normalized = cleaned
+    elif _PRICE_THOUSAND_DOT_RE.match(cleaned):
+        normalized = cleaned.replace('.', '')
+    elif _PRICE_THOUSAND_COMMA_DEC_RE.match(cleaned) or _PRICE_COMMA_DEC_RE.match(cleaned):
+        normalized = cleaned.replace('.', '').replace(',', '.')
+    else:
+        raise InvalidOperation
+
+    price_num = Decimal(normalized)
+    if not price_num.is_finite() or price_num <= 0:
+        raise InvalidOperation
+    return price_num
 
 
 @admin_bp.route('/admin/product/save', methods=['POST'])
@@ -485,24 +516,9 @@ def save_product():
         flash('Nama produk wajib diisi.', 'danger')
         return redirect(url_for('admin.admin_products'))
 
-    # 4. Mengambil dan membersihkan harga
-    price_raw = request.form.get('price', '').strip()
-
-    price_raw = (
-        price_raw
-        .replace('Rp', '')
-        .replace('rp', '')
-        .replace('.', '')
-        .replace(' ', '')
-    )
-
-    # 5. Validasi harga menggunakan Decimal
+    # 4. Mengambil, membersihkan, dan memvalidasi harga menggunakan Decimal
     try:
-        price_num = Decimal(price_raw)
-
-        if not price_num.is_finite() or price_num <= 0:
-            raise InvalidOperation
-
+        price_num = parse_idr_price(request.form.get('price', ''))
     except (InvalidOperation, ValueError):
         flash('Harga harus berupa angka lebih dari Rp0.', 'danger')
         return redirect(url_for('admin.admin_products'))
@@ -1106,6 +1122,15 @@ def process_payment_action():
             flash("Pembayaran tidak ditemukan.", "error")
             return redirect(url_for('admin.admin_payments'))
 
+        if payment.method == 'Midtrans Snap':
+            flash(
+                "Pembayaran Midtrans Snap diverifikasi otomatis melalui notifikasi Midtrans.",
+                "warning"
+            )
+            return redirect(
+                url_for('admin.admin_payments', inv=payment_id)
+            )
+
         if payment.status != 'Menunggu Approval':
             flash("Pembayaran ini tidak sedang menunggu persetujuan.", "warning")
             return redirect(
@@ -1146,6 +1171,23 @@ def process_payment_action():
 
         # Validasi integritas invoice sebelum pembayaran disetujui.
         if action == 'approve':
+            pending_cancel = (
+                OrderCancellationRequest.query
+                .filter_by(order_id=order.id, status='Menunggu Persetujuan')
+                .with_for_update()
+                .first()
+            )
+            if pending_cancel is not None:
+                db.session.rollback()
+                flash(
+                    "Pembayaran tidak dapat disetujui karena pesanan masih memiliki "
+                    "permintaan pembatalan yang menunggu persetujuan.",
+                    "warning"
+                )
+                return redirect(
+                    url_for('admin.admin_payments', inv=payment_id)
+                )
+
             invoice_subtotal = sum(
                 (
                     (item.price_at_purchase or Decimal("0")) * item.quantity
@@ -1573,3 +1615,224 @@ def admin_export_report_excel():
         download_name=f"laporan-transaksi-{start_date.isoformat()}-sampai-{end_date.isoformat()}.xlsx"
     )
 
+
+
+@admin_bp.route('/admin/cancellations', methods=['GET'])
+def admin_cancellations():
+    admin_user = _active_admin()
+    if not admin_user:
+        flash("Akses admin ditolak. Silakan login kembali.", "error")
+        return redirect(url_for('auth.login'))
+
+    status_filter = request.args.get('status', 'all').strip()
+    search_query = request.args.get('q', '').strip()[:100]
+
+    allowed_statuses = {
+        'all',
+        'Menunggu Persetujuan',
+        'Disetujui',
+        'Ditolak',
+        'Dibatalkan Otomatis',
+    }
+    if status_filter not in allowed_statuses:
+        status_filter = 'all'
+
+    query = (
+        OrderCancellationRequest.query
+        .join(Order, Order.id == OrderCancellationRequest.order_id)
+        .join(User, User.id == OrderCancellationRequest.user_id)
+    )
+
+    if status_filter != 'all':
+        query = query.filter(OrderCancellationRequest.status == status_filter)
+
+    if search_query:
+        pattern = escape_ilike_pattern(search_query)
+        query = query.filter(
+            or_(
+                OrderCancellationRequest.order_id.ilike(pattern, escape="\\"),
+                User.name.ilike(pattern, escape="\\"),
+            )
+        )
+
+    requests_list = (
+        query
+        .order_by(
+            OrderCancellationRequest.created_at.desc(),
+            OrderCancellationRequest.id.desc()
+        )
+        .all()
+    )
+
+    pending_count = OrderCancellationRequest.query.filter_by(
+        status='Menunggu Persetujuan'
+    ).count()
+
+    order_ids = [req.order_id for req in requests_list]
+    payment_map = {}
+    if order_ids:
+        payments = Payment.query.filter(Payment.order_id.in_(order_ids)).all()
+        payment_map = {payment.order_id: payment for payment in payments}
+
+    cancellation_rows = []
+    for req in requests_list:
+        payment = payment_map.get(req.order_id)
+        cancellation_rows.append({
+            'id': req.id,
+            'order_id': req.order_id,
+            'customer_name': req.user.name if req.user else '-',
+            'customer_email': req.user.email if req.user else '-',
+            'previous_order_status': req.previous_order_status,
+            'current_order_status': req.order.status if req.order else '-',
+            'payment_status': payment.status if payment else '-',
+            'total_amount': format_rupiah(req.order.total_amount) if req.order else '-',
+            'reason_category': req.reason_category,
+            'reason_detail': req.reason_detail,
+            'status': req.status,
+            'stock_restored': req.stock_restored,
+            'admin_decision_note': req.admin_decision_note,
+            'reviewer_name': req.reviewer.name if req.reviewer else None,
+            'created_at': req.created_at.strftime('%d %b %Y, %H:%M') if req.created_at else '-',
+            'reviewed_at': req.reviewed_at.strftime('%d %b %Y, %H:%M') if req.reviewed_at else None,
+        })
+
+    return render_template(
+        'admin/cancellations.html',
+        cancellations=cancellation_rows,
+        pending_count=pending_count,
+        status_filter=status_filter,
+        search_query=search_query
+    )
+
+
+@admin_bp.route('/admin/cancellations/action', methods=['POST'])
+def process_cancellation_action():
+    admin_user = _active_admin()
+    if not admin_user:
+        flash("Akses admin ditolak. Silakan login kembali.", "error")
+        return redirect(url_for('auth.login'))
+
+    raw_id = request.form.get('cancellation_id', '').strip()
+    action = request.form.get('action', '').strip()
+    reason = request.form.get('reason', '').strip()
+
+    if not raw_id.isdigit():
+        flash("ID permintaan pembatalan tidak valid.", "error")
+        return redirect(url_for('admin.admin_cancellations'))
+
+    cancellation_id = int(raw_id)
+
+    if action not in ('approve', 'reject'):
+        flash("Aksi pembatalan tidak valid.", "error")
+        return redirect(url_for('admin.admin_cancellations'))
+
+    if action == 'reject' and not reason:
+        flash("Alasan penolakan pembatalan wajib diisi.", "error")
+        return redirect(url_for('admin.admin_cancellations'))
+
+    if len(reason) > 500:
+        flash("Catatan keputusan maksimal 500 karakter.", "error")
+        return redirect(url_for('admin.admin_cancellations'))
+
+    try:
+        cancel_meta = (
+            db.session.query(
+                OrderCancellationRequest.order_id,
+                OrderCancellationRequest.user_id,
+            )
+            .filter_by(id=cancellation_id)
+            .first()
+        )
+
+        if not cancel_meta:
+            flash("Permintaan pembatalan tidak ditemukan.", "error")
+            return redirect(url_for('admin.admin_cancellations'))
+
+        # Samakan urutan lock dengan endpoint customer:
+        # Order -> Payment -> OrderCancellationRequest -> Product
+        order = (
+            Order.query
+            .filter_by(id=cancel_meta.order_id, user_id=cancel_meta.user_id)
+            .with_for_update()
+            .first()
+        )
+
+        payment = (
+            Payment.query
+            .filter_by(order_id=cancel_meta.order_id, user_id=cancel_meta.user_id)
+            .with_for_update()
+            .first()
+        )
+
+        cancel_req = (
+            OrderCancellationRequest.query
+            .filter_by(id=cancellation_id)
+            .with_for_update()
+            .first()
+        )
+
+        if not cancel_req:
+            db.session.rollback()
+            flash("Permintaan pembatalan tidak ditemukan.", "error")
+            return redirect(url_for('admin.admin_cancellations'))
+
+        if cancel_req.status != 'Menunggu Persetujuan':
+            db.session.rollback()
+            flash("Permintaan pembatalan ini sudah diproses.", "warning")
+            return redirect(url_for('admin.admin_cancellations'))
+
+        if not order or order.status in ('Dikirim', 'Selesai', 'Dibatalkan'):
+            db.session.rollback()
+            flash(
+                "Status pesanan tidak memungkinkan persetujuan pembatalan.",
+                "warning"
+            )
+            return redirect(url_for('admin.admin_cancellations'))
+
+        now = datetime.now(timezone.utc)
+        cancel_req.reviewed_by = admin_user.id
+        cancel_req.reviewed_at = now
+        cancel_req.admin_decision_note = reason or None
+
+        if action == 'approve':
+            cancel_req.status = 'Disetujui'
+            order.status = 'Dibatalkan'
+            if payment is not None and payment.status in (
+                'Menunggu Pembayaran',
+                'Menunggu Approval',
+            ):
+                payment.status = 'Dibatalkan'
+            restore_order_stock_once(order, cancel_req)
+            success_msg = (
+                f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
+            )
+            log_action = "CANCELLATION APPROVED"
+        else:
+            cancel_req.status = 'Ditolak'
+            success_msg = (
+                f"Permintaan pembatalan pesanan {order.id} ditolak. "
+                f"Pesanan tetap berstatus {order.status}."
+            )
+            log_action = "CANCELLATION REJECTED"
+
+        db.session.commit()
+
+        logging.info(
+            "%s: Admin ID %s memproses pembatalan ID %s (order=%s)",
+            log_action,
+            admin_user.id,
+            cancel_req.id,
+            order.id,
+        )
+        flash(success_msg, "success")
+
+    except Exception:
+        db.session.rollback()
+        logging.exception(
+            "PROCESS CANCELLATION ACTION FAILED: admin_id=%s, cancellation_id=%s",
+            admin_user.id,
+            cancellation_id,
+        )
+        flash("Gagal memproses keputusan pembatalan.", "error")
+
+    return redirect(url_for('admin.admin_cancellations'))
