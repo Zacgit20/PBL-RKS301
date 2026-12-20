@@ -238,26 +238,6 @@
             {% endif %}
         </div>
 
-        <!-- NOTIFIKASI -->
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% if messages %}
-                <div class="space-y-2 mb-5">
-                    {% for category, message in messages %}
-                        <div class="rounded-lg border px-4 py-3 text-sm
-                            {% if category == 'success' %}
-                                bg-green-50 border-green-200 text-green-700
-                            {% elif category == 'warning' %}
-                                bg-yellow-50 border-yellow-200 text-yellow-700
-                            {% else %}
-                                bg-red-50 border-red-200 text-red-700
-                            {% endif %}">
-                            {{ message }}
-                        </div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
-
         <!-- FORM ULASAN PEMBELI -->
         {% if eligible_order_items %}
             <div class="mb-7">

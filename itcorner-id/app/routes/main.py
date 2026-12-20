@@ -1,6 +1,8 @@
 
 # Halaman utama dan healthcheck.
 
+import re
+
 from flask import Blueprint, request, render_template, jsonify
 from sqlalchemy import or_, func
 
@@ -54,14 +56,27 @@ def home():
 
     # Filter pencarian
     if search_query:
-        search_pattern = escape_ilike_pattern(search_query)
-        query = query.filter(
-            or_(
+        search_terms = [search_query]
+        lowered_query = search_query.lower()
+        if 'aksesoris' in lowered_query or 'aksessori' in lowered_query:
+            normalized_query = re.sub(
+                r'aksess?oris?',
+                'aksesori',
+                search_query,
+                flags=re.IGNORECASE
+            )
+            if normalized_query.lower() != lowered_query:
+                search_terms.append(normalized_query)
+
+        search_clauses = []
+        for term in search_terms:
+            search_pattern = escape_ilike_pattern(term)
+            search_clauses.extend([
                 Product.name.ilike(search_pattern, escape='\\'),
                 Product.description.ilike(search_pattern, escape='\\'),
-                Product.category.ilike(search_pattern, escape='\\')
-            )
-        )
+                Product.category.ilike(search_pattern, escape='\\'),
+            ])
+        query = query.filter(or_(*search_clauses))
 
     # Filter kategori
     if selected_category and selected_category.lower() != 'all':

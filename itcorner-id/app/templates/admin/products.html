@@ -88,7 +88,7 @@
                             <option value="all" {% if selected_category == 'all' %}selected{% endif %}>
                                 Semua kategori
                             </option>
-                            {% for category in ['Laptop', 'Aksessori', 'Monitor', 'Komponen', 'Audio'] %}
+                            {% for category in ['Laptop', 'Aksesori', 'Monitor', 'Komponen', 'Audio'] %}
                             <option value="{{ category }}" {% if selected_category == category %}selected{% endif %}>
                                 {{ category }}
                             </option>
@@ -286,8 +286,8 @@
                                     class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
                                     <option value="Laptop" {% if selected_product and
                                         selected_product.category=='Laptop' %}selected{% endif %}>Laptop</option>
-                                    <option value="Aksessori" {% if selected_product and
-                                        selected_product.category=='Aksessori' %}selected{% endif %}>Aksessori</option>
+                                    <option value="Aksesori" {% if selected_product and
+                                        selected_product.category=='Aksesori' %}selected{% endif %}>Aksesori</option>
                                     <option value="Monitor" {% if selected_product and
                                         selected_product.category=='Monitor' %}selected{% endif %}>Monitor</option>
                                     <option value="Komponen" {% if selected_product and
@@ -318,7 +318,7 @@
                                 <label class="block text-xs font-bold text-slate-700 mb-1">Harga (Rp) *</label>
                                 <p class="text-[10px] text-slate-400 mb-1">Harga harus lebih dari Rp0.</p>
                                 <input type="text" name="price"
-                                    value="{{ selected_product.price_num if selected_product else '' }}"
+                                    value="{{ selected_product.price_num|int if selected_product and selected_product.price_num is not none else '' }}"
                                     placeholder="Contoh: 8499000"
                                     class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                                     required>
