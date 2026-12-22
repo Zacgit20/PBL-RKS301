@@ -1,15 +1,18 @@
-
 -- TABEL USERS
 CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
-    email VARCHAR(150) UNIQUE NOT NULL,
+    email VARCHAR(150) NOT NULL,
     phone VARCHAR(13),
     password_hash TEXT NOT NULL,
     role VARCHAR(20) NOT NULL DEFAULT 'Pelanggan',
     joined DATE NOT NULL DEFAULT CURRENT_DATE,
-    status VARCHAR(20) NOT NULL DEFAULT 'Aktif'
+    status VARCHAR(20) NOT NULL DEFAULT 'Aktif',
+    CONSTRAINT users_email_key UNIQUE (email)
 );
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users(LOWER(email));
 
 -- TABEL PRODUCTS
 CREATE TABLE IF NOT EXISTS products (
@@ -24,8 +27,8 @@ CREATE TABLE IF NOT EXISTS products (
     image TEXT,
     specs TEXT,
     is_promo BOOLEAN NOT NULL DEFAULT FALSE,
-    CHECK (price_num >= 0),
-    CHECK (stock >= 0)
+    CONSTRAINT check_product_price_nonnegative CHECK (price_num >= 0),
+    CONSTRAINT check_product_stock_nonnegative CHECK (stock >= 0)
 );
 
 -- TABEL PAYMENTS
@@ -36,8 +39,7 @@ CREATE TABLE IF NOT EXISTS payments (
     method VARCHAR(50) NOT NULL,
     payment_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     status VARCHAR(30) NOT NULL DEFAULT 'Menunggu Approval',
-    CHECK (amount_num >= 0)
+    CONSTRAINT payments_amount_num_check CHECK (amount_num >= 0)
 );
 
--- INDEX UNTUK PENCARIAN
 CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments(user_id);

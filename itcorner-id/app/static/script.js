@@ -35,19 +35,15 @@ document.addEventListener('DOMContentLoaded', function () {
     setupRegisterToggle('togglePassword1', 'password');
     setupRegisterToggle('togglePassword2', 'confirm_password');
 });
-// penambahan script untuk menambahkan produk ke keranjang
-let totalKeranjang = 0;
+function getCsrfHeaders() {
+    const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
 
-function tambahKeKeranjang(namaProduk) {
-    totalKeranjang++;
-
-    // Update angka di navbar secara otomatis
-    const badgeCount = document.getElementById('cart-count');
-    if (badgeCount) {
-        badgeCount.innerText = totalKeranjang;
+    if (!token) {
+        console.error("Token CSRF tidak ditemukan. Request dibatalkan.");
+        return null;
     }
 
-    alert(namaProduk + " berhasil ditambahkan ke keranjang!");
+    return { "X-CSRFToken": token };
 }
 
 // AGAR CART TIDAK REALOD JIKA DI KLIK +
@@ -55,16 +51,20 @@ function addToCart(event, formElement) {
     event.preventDefault(); // Mencegah reload halaman
 
     const formData = new FormData(formElement);
+    const csrfHeaders = getCsrfHeaders();
+    if (!csrfHeaders) return;
 
     fetch("/add-to-cart", {
         method: "POST",
+        headers: csrfHeaders,
         body: formData
     })
-    .then(response => {
+    .then(async response => {
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-            throw new Error("Gagal menambahkan produk.");
+            throw new Error(data.error || "Gagal menambahkan produk.");
         }
-        return response.json();
+        return data;
     })
     .then(data => {
         if (data.status === 'success') {
@@ -74,7 +74,10 @@ function addToCart(event, formElement) {
             }
         }
     })
-    .catch(error => console.error("Error:", error));
+    .catch(error => {
+        console.error("Error:", error);
+        alert(error.message);
+    });
 }
 
 // Fungsi untuk menambah/mengurangi jumlah produk di halaman cart
@@ -83,20 +86,30 @@ function updateCartQuantity(productId, action) {
     formData.append('product_id', productId);
     formData.append('action', action);
 
+    const csrfHeaders = getCsrfHeaders();
+    if (!csrfHeaders) return;
+
     fetch('/update-cart', {
         method: 'POST',
+        headers: csrfHeaders,
         body: formData
     })
-    .then(response => {
-        if (!response.ok) throw new Error("Gagal mengupdate keranjang");
-        return response.json();
+    .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.error || "Gagal mengupdate keranjang");
+        }
+        return data;
     })
     .then(data => {
         if (data.status === 'success') {
             window.location.reload(); // Refresh halaman untuk memperbarui total harga
         }
     })
-    .catch(error => console.error("Error:", error));
+    .catch(error => {
+        console.error("Error:", error);
+        alert(error.message);
+    });
 }
 
 // Fungsi untuk menghapus produk dari keranjang
@@ -104,8 +117,12 @@ function removeFromCart(productId) {
     const formData = new FormData();
     formData.append('product_id', productId);
 
+    const csrfHeaders = getCsrfHeaders();
+    if (!csrfHeaders) return;
+
     fetch('/remove-from-cart', {
         method: 'POST',
+        headers: csrfHeaders,
         body: formData
     })
     .then(response => {
@@ -176,4 +193,29 @@ document.addEventListener('DOMContentLoaded', function () {
         imagePreview.classList.remove('hidden');
         placeholder.classList.add('hidden');
     });
+});
+
+// Sinkronisasi badge keranjang saat halaman ditampilkan kembali
+window.addEventListener('pageshow', function () {
+    const cartBadge = document.getElementById('cart-count');
+
+    if (!cartBadge) return;
+
+    fetch('/cart-count', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store'
+    })
+    .then(response => {
+        if (!response.ok) {
+            throw new Error('Gagal mengambil jumlah keranjang terbaru.');
+        }
+        return response.json();
+    })
+    .then(data => {
+        if (Number.isInteger(data.cart_count)) {
+            cartBadge.innerText = data.cart_count;
+        }
+    })
+    .catch(error => console.error('Cart badge:', error));
 });

@@ -14,6 +14,9 @@ venv/
 *.sqlite3
 *.dump
 uploads/
+backups/
+*.tar
+*.tar.gz
 
 # System & Log Files
 *.log

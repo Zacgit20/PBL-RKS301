@@ -13,8 +13,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 5. Salin seluruh kode aplikasi dari folder app/ lokal ke dalam paket /app/app/
 COPY app/ /app/app/
 
-# 6. Buka port 5000 untuk aplikasi Flask
+# 6. Salin file migration Alembic
+COPY migrations/ /app/migrations/
+
+# 7. Buka port 5000 untuk aplikasi Flask
 EXPOSE 5000
 
-# 7. Perintah utama untuk menjalankan aplikasi menggunakan Gunicorn ke port 5000
+# 8. Perintah utama untuk menjalankan aplikasi menggunakan Gunicorn ke port 5000
 CMD ["gunicorn", "--bind", "0.0.0.0:5000", "app.app:app"]
