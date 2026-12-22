@@ -106,11 +106,23 @@ def login():
             )
 
         else:
+            guest_cart = session.get('cart', [])
             session.clear()
             session['user_id'] = user.id
             session['email'] = user.email
             session['user_name'] = user.name
             session['role'] = user.role
+
+            if user.role != 'Admin' and guest_cart:
+                from app.routes.customer import merge_and_validate_cart
+                merged_cart, warnings = merge_and_validate_cart(
+                    session.get('cart', []),
+                    guest_cart
+                )
+                session['cart'] = merged_cart
+                session.modified = True
+                for warning_msg in warnings:
+                    flash(warning_msg, "warning")
 
             logging.info(
                 "LOGIN SUCCESS: User ID %s dengan role %s "

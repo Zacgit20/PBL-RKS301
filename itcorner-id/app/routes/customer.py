@@ -47,6 +47,29 @@ from app.utils.invoice_pdf import generate_order_invoice_pdf
 customer_bp = Blueprint('customer', __name__)
 
 
+def _sanitize_cart_items(raw_items):
+    """Normalisasi list item keranjang agar hanya berisi product_id & quantity positif."""
+    if not isinstance(raw_items, list):
+        return []
+
+    sanitized = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            product_id = int(item.get('product_id'))
+            quantity = int(item.get('quantity'))
+            if product_id <= 0 or quantity <= 0:
+                continue
+            sanitized.append({
+                'product_id': product_id,
+                'quantity': quantity
+            })
+        except (TypeError, ValueError):
+            continue
+    return sanitized
+
+
 def _get_session_cart():
     """Ambil dan validasi struktur keranjang dari session."""
     raw_cart = session.get('cart', [])
@@ -55,31 +78,58 @@ def _get_session_cart():
         session['cart'] = []
         return []
 
-    valid_items = []
-
-    for item in raw_cart:
-        if not isinstance(item, dict):
-            continue
-
-        try:
-            product_id = int(item.get('product_id'))
-            quantity = int(item.get('quantity'))
-
-            if product_id <= 0 or quantity <= 0:
-                continue
-
-            valid_items.append({
-                'product_id': product_id,
-                'quantity': quantity
-            })
-
-        except (TypeError, ValueError):
-            continue
+    valid_items = _sanitize_cart_items(raw_cart)
 
     if valid_items != raw_cart:
         session['cart'] = valid_items
 
     return valid_items
+
+
+def merge_and_validate_cart(base_items, incoming_items=None):
+    """Gabungkan item keranjang tanpa duplikasi serta validasi status dan stok di DB."""
+    merged_quantities = {}
+    ordered_ids = []
+
+    for source in (base_items or []), (incoming_items or []):
+        for item in _sanitize_cart_items(source):
+            pid = item['product_id']
+            if pid not in merged_quantities:
+                merged_quantities[pid] = 0
+                ordered_ids.append(pid)
+            merged_quantities[pid] += item['quantity']
+
+    if not ordered_ids:
+        return [], []
+
+    product_rows = Product.query.filter(Product.id.in_(ordered_ids)).all()
+    products = {product.id: product for product in product_rows}
+
+    validated = []
+    warnings = []
+
+    for pid in ordered_ids:
+        product = products.get(pid)
+        if not product or not product.is_active or product.stock <= 0:
+            name = product.name if product else f"ID {pid}"
+            warnings.append(
+                f"Produk {name} tidak lagi tersedia dan dihapus dari keranjang."
+            )
+            continue
+
+        qty = merged_quantities[pid]
+        if qty > product.stock:
+            qty = product.stock
+            warnings.append(
+                f"Jumlah {product.name} disesuaikan ke stok tersedia ({product.stock} unit)."
+            )
+
+        validated.append({
+            'product_id': pid,
+            'quantity': qty
+        })
+
+    return validated, warnings
 
 
 def _add_product_to_cart(product_id, quantity):
@@ -403,9 +453,6 @@ def edit_product_review(product_id, review_id):
 
 @customer_bp.route('/cart', methods=['GET', 'POST'])
 def cart():
-    if 'user_id' not in session:
-        return redirect(url_for('auth.login'))
-
     session.pop('_checkout_items', None)
     session.pop('_checkout_mode', None)
 
@@ -430,7 +477,13 @@ def cart():
 
         return redirect(url_for('customer.cart'))
 
-    cart_items = _get_session_cart()
+    raw_cart = _get_session_cart()
+    cart_items, cart_warnings = merge_and_validate_cart(raw_cart)
+    if cart_items != raw_cart:
+        session['cart'] = cart_items
+        session.modified = True
+    for warning_msg in cart_warnings:
+        flash(warning_msg, "warning")
 
     product_ids = [
         item['product_id'] for item in cart_items
@@ -518,7 +571,13 @@ def cart():
 
 @customer_bp.route('/cart-count', methods=['GET'])
 def get_cart_count():
-    cart_items = _get_session_cart()
+    raw_cart = _get_session_cart()
+    cart_items, cart_warnings = merge_and_validate_cart(raw_cart)
+    if cart_items != raw_cart:
+        session['cart'] = cart_items
+        session.modified = True
+    for warning_msg in cart_warnings:
+        flash(warning_msg, "warning")
 
     response = jsonify({
         'cart_count': sum(
@@ -536,11 +595,6 @@ def get_cart_count():
 
 @customer_bp.route('/add-to-cart', methods=['POST'])
 def add_to_cart():
-    if 'user_id' not in session:
-        return jsonify({
-            'error': 'Unauthorized'
-        }), 401
-
     try:
         product_id = int(request.form.get('product_id', ''))
         quantity = int(request.form.get('quantity', 1))
@@ -580,11 +634,6 @@ def add_to_cart():
 
 @customer_bp.route('/update-cart', methods=['POST'])
 def update_cart():
-    if 'user_id' not in session:
-        return jsonify({
-            'error': 'Unauthorized'
-        }), 401
-
     try:
         product_id = int(request.form.get('product_id', ''))
         action = request.form.get('action')
@@ -650,11 +699,6 @@ def update_cart():
 
 @customer_bp.route('/remove-from-cart', methods=['POST'])
 def remove_from_cart():
-    if 'user_id' not in session:
-        return jsonify({
-            'error': 'Unauthorized'
-        }), 401
-
     try:
         product_id = int(request.form.get('product_id', ''))
 
@@ -748,7 +792,13 @@ def checkout():
     if session.get('_checkout_mode') == 'direct':
         cart_items = session.get('_checkout_items', [])
     else:
-        cart_items = _get_session_cart()
+        raw_cart = _get_session_cart()
+        cart_items, cart_warnings = merge_and_validate_cart(raw_cart)
+        if cart_items != raw_cart:
+            session['cart'] = cart_items
+            session.modified = True
+        for warning_msg in cart_warnings:
+            flash(warning_msg, "warning")
 
     if not cart_items:
         flash("Tidak ada produk untuk checkout.", "warning")

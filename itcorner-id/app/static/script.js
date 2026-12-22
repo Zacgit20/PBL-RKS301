@@ -59,11 +59,12 @@ function addToCart(event, formElement) {
         headers: csrfHeaders,
         body: formData
     })
-    .then(response => {
+    .then(async response => {
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-            throw new Error("Gagal menambahkan produk.");
+            throw new Error(data.error || "Gagal menambahkan produk.");
         }
-        return response.json();
+        return data;
     })
     .then(data => {
         if (data.status === 'success') {
@@ -73,7 +74,10 @@ function addToCart(event, formElement) {
             }
         }
     })
-    .catch(error => console.error("Error:", error));
+    .catch(error => {
+        console.error("Error:", error);
+        alert(error.message);
+    });
 }
 
 // Fungsi untuk menambah/mengurangi jumlah produk di halaman cart
@@ -90,16 +94,22 @@ function updateCartQuantity(productId, action) {
         headers: csrfHeaders,
         body: formData
     })
-    .then(response => {
-        if (!response.ok) throw new Error("Gagal mengupdate keranjang");
-        return response.json();
+    .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.error || "Gagal mengupdate keranjang");
+        }
+        return data;
     })
     .then(data => {
         if (data.status === 'success') {
             window.location.reload(); // Refresh halaman untuk memperbarui total harga
         }
     })
-    .catch(error => console.error("Error:", error));
+    .catch(error => {
+        console.error("Error:", error);
+        alert(error.message);
+    });
 }
 
 // Fungsi untuk menghapus produk dari keranjang
