@@ -80,11 +80,11 @@ def process_product_image(file):
             raise ValueError("File gambar kosong.")
 
         # Memeriksa format gambar sebenarnya
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
         image.verify()
 
         # Membuka ulang untuk pemrosesan
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
 
         allowed_formats = {
             "JPEG": "jpg",
