@@ -271,7 +271,7 @@ def process_product_image(file):
             raise ValueError("Ukuran gambar maksimal 2 MB.")
 
         # Periksa dimensi sebelum proses decoding penuh.
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
 
         if image.width * image.height > 16_000_000:
             raise ValueError("Jumlah piksel gambar maksimal 16 juta.")
@@ -280,7 +280,7 @@ def process_product_image(file):
         image.verify()
 
         # Membuka ulang untuk pemrosesan
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
 
         allowed_formats = {
             "JPEG": "jpg",

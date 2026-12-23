@@ -1234,7 +1234,7 @@ def upload_payment_proof(order_id):
             raise ValueError("Ukuran gambar maksimal 2 MB.")
 
         # Verifikasi isi file, bukan hanya ekstensi atau MIME dari browser.
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
 
         # Batasi jumlah piksel untuk mencegah penggunaan memori berlebihan.
         if image.width * image.height > 16_000_000:
@@ -1249,7 +1249,7 @@ def upload_payment_proof(order_id):
         image.verify()
 
         # Buka ulang setelah verify untuk pemrosesan.
-        image = Image.open(BytesIO(image_data))
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
 
         image = ImageOps.exif_transpose(image)
         image = image.convert("RGB")
