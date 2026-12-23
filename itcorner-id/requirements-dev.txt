@@ -4,5 +4,5 @@
 pytest>=9.0.3
 
 # Security auditing
-bandit>=1.7.5
-pip-audit>=2.7.3
+bandit>=1.9.4
+pip-audit>=2.10.1
