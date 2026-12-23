@@ -21,8 +21,8 @@ infra/
 │   ├── opencanary/opencanary.conf
 │   └── ufw-anti-pivoting.sh                               # Isolasi egress default-deny + SSH admin 22222
 └── scripts/                                               # Skrip CI/CD self-hosted runner & pengujian WAF
-    ├── deploy.sh                                          # Dipanggil GitHub Actions (user rks301, SECRET_B64, rollback)
-    ├── healthcheck.sh                                     # Retry 5x ke /health + auto-rollback image stabil
+    ├── deploy.sh                                          # Candidate port 5051, --network host, --env-file, lockdir & state
+    ├── healthcheck.sh                                     # Retry 10x2s (Host: itcorner.id) + rollback berbasis .deploy_state
     └── test_waf_attacks.sh                                # Pengujian /health, /login, host asing, /admin, SQLi, XSS, --dos
 ```
 
@@ -30,7 +30,7 @@ infra/
 
 ## Catatan Runner CI/CD (`mgmt-server` / `10.10.20.2`)
 
-Job `build-and-deploy` pada [`.github/workflows/ci-cd.yml`](../.github/workflows/ci-cd.yml) berjalan dengan `working-directory: ./itcorner-id` dan memanggil skrip di folder ini melalui path relatif:
+Job `deploy-production (DMZ 10.10.10.2)` (dipicu manual via `workflow_dispatch` + approval Environment `production`) pada [`.github/workflows/ci-cd.yml`](../.github/workflows/ci-cd.yml) berjalan dengan `working-directory: ./itcorner-id` dan memanggil skrip di folder ini melalui path relatif:
 - `bash ../infra/scripts/deploy.sh`
 - `bash ../infra/scripts/healthcheck.sh`
 

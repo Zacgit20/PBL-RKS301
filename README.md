@@ -85,8 +85,9 @@ PBL-RKS301/
 ## Kontrol Keamanan & DevSecOps
 
 - **CI/CD Pipeline** (`.github/workflows/ci-cd.yml`):
-  - Job `security-and-testing` (`ubuntu-latest`): Gitleaks secret scan, Bandit SAST, `pip-audit` SCA, Pytest unit testing, dan Trivy filesystem scan.
-  - Job `build-and-deploy` (`self-hosted` di `mgmt-server` `10.10.20.2`): build Docker image, Trivy image scan, deploy via `../infra/scripts/deploy.sh`, dan verifikasi/auto-rollback via `../infra/scripts/healthcheck.sh`.
+  - Job `security-and-testing` (`ubuntu-latest`): Gitleaks secret scan, Bandit SAST, `pip-audit` SCA (fail-closed), dan Pytest unit testing (`117+` test).
+  - Job `build-and-scan` (`ubuntu-latest`): build Docker image non-root (`--pull`), Trivy image scan (`HIGH,CRITICAL`, `ignore-unfixed: true`, fail-closed), dan verifikasi Environment `production`.
+  - Job `deploy-production` (`self-hosted` di `mgmt-server` `10.10.20.2`, manual `workflow_dispatch` + approval): deploy candidate port `5051` via `../infra/scripts/deploy.sh` dan verifikasi/rollback via `../infra/scripts/healthcheck.sh`.
 - **Suricata IDS/IPS (`network-config/config/suricata/itcorner-local.rules`):** `SID 1000001–1000006` (SYN scan DMZ, SSH brute-force, direct DB drop, SQLi URI, probe Honeypot, & egress/pivoting Honeypot).
 - **Wazuh SIEM (`soc/wazuh/local_rules.xml`):** 18 rule kustom `100101–100118` + helper `100120–100123` (BunkerWeb `sid 31333`, brute-force `/login`, SSH, `/admin` 403, FIM uploads, Suricata, AD `DC01`, OPNsense block, Restic violation, Cowrie `100111–100114`, dan OpenCanary/pivoting `100115–100118`).
 - **Threat Matrix & Playbooks:** 12 skenario ancaman (`TH-01` s.d. `TH-12`) pada [`soc/docs/threat_matrix_soc.md`](soc/docs/threat_matrix_soc.md) dan [`soc/soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc/soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).
