@@ -5,11 +5,23 @@ on:
     branches: [ "main", "development" ]
   pull_request:
     branches: [ "main", "development" ]
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: "Ketik DEPLOY untuk meminta deployment Production 10.10.10.2 (memerlukan Environment 'production' dengan Required Reviewers)"
+        required: true
+        type: string
+        default: ""
+
+permissions:
+  contents: read
 
 jobs:
   security-and-testing:
     name: security-and-testing
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: ./itcorner-id
@@ -40,16 +52,130 @@ jobs:
         run: bandit -r app/ -ll
 
       - name: Dependency Vulnerability Audit (pip-audit)
-        run: pip-audit -r requirements.txt || true
+        run: pip-audit -r requirements.txt
 
       - name: Run Automated Unit Tests (Pytest)
         run: PYTHONPATH=. pytest tests/unit/ -v
 
-  build-and-deploy:
-    name: build-and-deploy (DMZ 10.10.10.2)
+  build-and-scan:
+    name: build-and-scan
     needs: security-and-testing
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    defaults:
+      run:
+        working-directory: ./itcorner-id
+
+    steps:
+      - name: Checkout Repository Code
+        uses: actions/checkout@v4
+
+      - name: Build Docker Image (CI)
+        run: docker build -t itcorner-app:ci .
+
+      - name: Container Vulnerability Scan (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "itcorner-app:ci"
+          format: "table"
+          severity: "HIGH,CRITICAL"
+          exit-code: "1"
+
+      - name: Verify Production Environment Protection (Fail-Closed)
+        if: >-
+          success() &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/development' &&
+          inputs.confirm_deploy == 'DEPLOY'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRODUCTION_DEPLOY_ENABLED: ${{ vars.PRODUCTION_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+
+          if [ "${PRODUCTION_DEPLOY_ENABLED:-}" != "true" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Repository variable PRODUCTION_DEPLOY_ENABLED belum bernilai 'true'. Owner/admin wajib mengonfigurasi Environment 'production' dengan Required Reviewers dan Deployment Branch Policy khusus branch 'development' terlebih dahulu."
+            exit 1
+          fi
+
+          resp_file="$(mktemp)"
+          policies_file="$(mktemp)"
+          trap 'rm -f "${resp_file}" "${policies_file}"' EXIT
+
+          github_api_get() {
+            local url="$1"
+            local out_file="$2"
+            local code
+
+            code="$(curl --connect-timeout 10 --max-time 30 -sS -o "${out_file}" -w "%{http_code}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "${url}")"
+
+            if [ "${code}" = "403" ]; then
+              code="$(curl --connect-timeout 10 --max-time 30 -sS -o "${out_file}" -w "%{http_code}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "${url}")"
+            fi
+
+            printf '%s' "${code}"
+          }
+
+          env_url="https://api.github.com/repos/${GITHUB_REPOSITORY}/environments/production"
+          env_http_code="$(github_api_get "${env_url}" "${resp_file}")"
+          if [ "${env_http_code}" != "200" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Environment 'production' tidak ditemukan atau tidak dapat diverifikasi melalui GitHub API (HTTP ${env_http_code})."
+            exit 1
+          fi
+
+          has_reviewers="$(jq -r '[.protection_rules[]? | select(.type == "required_reviewers") | select((.reviewers | type == "array") and (.reviewers | length > 0))] | length > 0' "${resp_file}")"
+          if [ "${has_reviewers}" != "true" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Environment 'production' belum memiliki Required Reviewers yang aktif."
+            exit 1
+          fi
+
+          has_custom_policy_only="$(jq -r '(.deployment_branch_policy != null) and (.deployment_branch_policy.custom_branch_policies == true) and (.deployment_branch_policy.protected_branches == false)' "${resp_file}")"
+          if [ "${has_custom_policy_only}" != "true" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Environment 'production' wajib menggunakan custom_branch_policies=true dan protected_branches=false."
+            exit 1
+          fi
+
+          policies_url="${env_url}/deployment-branch-policies"
+          policies_http_code="$(github_api_get "${policies_url}" "${policies_file}")"
+          if [ "${policies_http_code}" != "200" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Deployment Branch Policy Environment 'production' tidak dapat diverifikasi melalui GitHub API (HTTP ${policies_http_code})."
+            exit 1
+          fi
+
+          has_exact_dev_branch="$(jq -r '(.total_count == 1) and ((.branch_policies | type) == "array") and ((.branch_policies | length) == 1) and ((.branch_policies[0] | type) == "object") and (.branch_policies[0].name == "development") and (((.branch_policies[0] | has("type")) | not) or (.branch_policies[0].type == "branch"))' "${policies_file}")"
+          if [ "${has_exact_dev_branch}" != "true" ]; then
+            echo "::error::Deployment Production diblokir (fail-safe): Deployment Branch Policy Environment 'production' wajib memiliki tepat satu aturan branch dengan name='development' (dan type='branch' jika field type tersedia, tanpa wildcard atau branch lain)."
+            exit 1
+          fi
+
+          echo "Environment 'production' terverifikasi memiliki Required Reviewers dan Deployment Branch Policy khusus branch 'development'."
+
+  deploy-production:
+    name: deploy-production (DMZ 10.10.10.2)
+    needs: [ security-and-testing, build-and-scan ]
+    if: >-
+      success() &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/development' &&
+      inputs.confirm_deploy == 'DEPLOY' &&
+      vars.PRODUCTION_DEPLOY_ENABLED == 'true'
     runs-on: self-hosted
+    environment: production
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-dmz-10-10-10-2
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: ./itcorner-id
@@ -61,15 +187,12 @@ jobs:
       - name: 2. Build Production Docker Image
         run: docker build -t itcorner-app:latest .
 
-      - name: 3. Container Vulnerability Scan (Trivy)
-        run: trivy image --severity HIGH,CRITICAL --exit-code 0 itcorner-app:latest
-
-      - name: 4. Deploy Container to Web Server DMZ (10.10.10.2)
-        env:
-          FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
+      - name: 3. Deploy Container to Web Server DMZ (10.10.10.2)
+        id: deploy
         run: bash scripts/deploy.sh
 
-      - name: 5. Verify Deployment & Auto-Rollback Check
-        env:
-          FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
+      - name: 4. Verify Deployment & Auto-Rollback Check
+        if: >-
+          (success() || failure()) &&
+          (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')
         run: bash scripts/healthcheck.sh
