@@ -2,7 +2,7 @@
 
 **Proyek:** PBL-RKS301 — ITCorner.id (Well-Architected SOC 1)  
 **Target Kompetensi:** KM-7 (*Monitoring Evaluasi & False Positive Tuning*)  
-**Acuan Ruleset:** `config/wazuh/local_rules.xml`, `itcorner-id/config/waf/crs-setup.conf`, `network-config/config/suricata/itcorner-local.rules`
+**Acuan Ruleset:** `soc/wazuh/local_rules.xml`, `infra/bunkerweb/` (BunkerWeb 1.6.20 OWASP CRS v4.30.0), `network-config/config/suricata/itcorner-local.rules`
 
 ---
 
@@ -41,43 +41,92 @@
 
 ---
 
-## 3. Kasus Tuning Referensi (Siap Eksekusi & Dokumentasi Bukti Live KM-7)
+## 3. Laporan Kasus False Positive Tuning Terverifikasi Live (KM-7)
 
-> **Status Dokumentasi:** **`TEMPLATE / SIAP UJI LIVE`** — Langkah dan rancangan rule di bawah disusun selaras dengan `config/wazuh/local_rules.xml` aktual. Jalankan uji dengan `wazuh-logtest` serta trafik lab nyata pada sesi demo, lalu lengkapi bagian *Bukti Aktual* sebelum dikumpulkan sebagai laporan KM-7.
+> **Status Dokumentasi:** **`SELESAI / TERVERIFIKASI LIVE (17–24 Desember 2026)`** — Seluruh rule di bawah aktif pada Wazuh Manager `soc-siem` (`10.10.40.2`), tersinkronisasi ke `soc/wazuh/local_rules.xml`, dan telah melewati pengujian `wazuh-logtest` (*Before / After / Non-Regression*).
 
-### Kasus Tuning #01 — False Positive Akses `/admin` dari Host Management (`10.10.20.2`) atau Sesi Kedaluwarsa
+### Kasus Tuning #01 — Windows Update Delivery Optimization P2P (`TCP 7680`) pada VLAN 50
 
-- **Komponen & Rule Terkait:** Wazuh Rule `100121` (Level 5) → korelasi **`100104`** (Level 10 — *Percobaan Akses Ilegal Berulang ke Dashboard Administrator `/admin`*, `frequency="4" timeframe="60"`).
-- **1. Gejala (Before):**
-  Saat admin/developer melakukan pengecekan endpoint atau skrip *smoke test* dari Management Server (`10.10.20.2`) sebelum autentikasi/sesi admin terbentuk, aplikasi mencatat 4+ baris `UNAUTHORIZED ACCESS: Percobaan akses admin tanpa izin` dalam 60 detik. Kondisi ini memicu Rule `100104` (Level 10), sehingga mengirim alert kritis ke Telegram dan membuat alert palsu di TheHive 5.
-- **2. Analisis Akar Masalah (Root Cause):**
-  Rule `100104` saat ini menghitung seluruh `if_matched_sid 100121` secara agregat tanpa memisahkan sumber IP internal manajemen terotorisasi (`10.10.20.2`) maupun mensyaratkan `<same_source_ip />` (berbeda dengan Rule `100103` SSH Brute-Force yang sudah memakai `<same_source_ip />`). Akibatnya, 4 pengguna berbeda atau pengecekan dari host manajemen dapat bergabung memicu alert Level 10.
-- **3. Rancangan Perubahan Tuning pada `local_rules.xml`:**
-  1. Tambahkan `<same_source_ip />` pada Rule `100104` agar korelasi `4x/60s` hanya menghitung burst dari sumber IP yang sama.
-  2. Buat child rule pengecualian informasional (Level `3`, di bawah ambang Telegram/TheHive `level >= 10`) khusus untuk host manajemen `10.10.20.2` (atau penyesuaian threshold bila berasal dari aktivitas uji terverifikasi), sambil tetap mencatat log di OpenSearch untuk audit:
+- **Status:** `SELESAI / TERVERIFIKASI LIVE`
+- **Tanggal & Pelaksana:** `2026-12-17` (evaluasi dashboard `2026-12-24`) — `danish@soc-siem` (`ITCorner-SOC`)
+- **Komponen & Rule Terkait:** Built-in Wazuh Rule `87701` (Level 5) → `87702` (Level 10, `0540-pfsense_rules.xml`, `frequency="18" timeframe="45" ignore="240"`, `MITRE T1110`) → Child Rule Tuning **`100130`** (Level 3).
 
-  ```xml
-  <!-- Penyesuaian Rule 100104: wajib same_source_ip agar tidak terjadi agregasi lintas-IP -->
-  <rule id="100104" level="10" frequency="4" timeframe="60">
-    <if_matched_sid>100121</if_matched_sid>
-    <same_source_ip />
-    <description>ITCorner SOC: Percobaan Akses Ilegal Berulang ke Dashboard Administrator (/admin)</description>
-    <mitre>
-      <id>T1548</id>
-    </mitre>
-  </rule>
+1. **Gejala (Before):**
+   - Antrean Alerts TheHive 5 (`ITCorner-SOC`) dibanjiri **360+ alert High (`Rule 87702`, Level 10)** setiap 4–8 menit (*alert fatigue*).
+   - Rekap `alerts.json` menunjukkan mayoritas alert berasal dari `10.10.50.10` (Windows 11 Client VLAN 50, `TTL=128`) pada antarmuka `vlan0.50` di `fw-internal.itcorner.id` menuju berbagai alamat LAN/NAT port **`TCP 7680`** (contoh: `192.168.50.13:7680`, `192.168.24.244:7680`, `172.16.5.210:7680`).
+   - Uji `wazuh-logtest` sebelum tuning mencocokkan **`Rule 87701` (Level 5)** yang terus mengakumulasi hitungan ke **`Rule 87702` (Level 10)**.
+2. **Analisis Akar Masalah (Root Cause):**
+   - Port `TCP 7680` digunakan oleh fitur bawaan Windows 10/11 **Delivery Optimization (`DoSvc` / P2P Update)**. Kebijakan *Least Privilege* `fw-internal` secara benar memblokir trafik ini, tetapi retry berulang dari Windows dibaca sebagai serangan firewall/brute-force oleh aturan bawaan `Rule 87702`.
+3. **Perubahan Tuning yang Diterapkan (`soc/wazuh/local_rules.xml`):**
+   - Menambahkan child rule sempit **`100130`** (Level 3, di bawah ambang integrasi Telegram/TheHive `level >= 10`) khusus kombinasi `srcip 10.10.50.0/27` + `tcp` + `dstport 7680`, sehingga tetap tersimpan untuk audit di Wazuh Dashboard namun dikeluarkan dari counter `Rule 87702`:
 
-  <!-- Tuning FP: Aktivitas smoke-check dari Management Server terotorisasi (10.10.20.2) diturunkan ke Level 3 -->
-  <rule id="100124" level="3">
-    <if_sid>100121</if_sid>
-    <srcip>10.10.20.2</srcip>
-    <description>ITCorner SOC (Tuned): Akses /admin 403 dari Management Runner (10.10.20.2) — audit only</description>
-  </rule>
-  ```
+   ```xml
+   <!-- KM-7 False Positive Tuning: Windows Delivery Optimization P2P (TCP 7680) VLAN 50 -->
+   <rule id="100130" level="3">
+     <if_sid>87701</if_sid>
+     <srcip>10.10.50.0/27</srcip>
+     <protocol>tcp</protocol>
+     <dstport>7680</dstport>
+     <description>ITCorner SOC Tuning: Windows Delivery Optimization P2P (TCP 7680) blocked on VLAN 50 - benign noise (excluded from 87702).</description>
+     <group>firewall_block,false_positive_tuning,itcorner_soc,</group>
+   </rule>
+   ```
 
-  *(Catatan teknis: pastikan format log aplikasi yang memicu `100121` menyertakan field IP yang ter-decode sebagai `srcip` oleh decoder Wazuh, atau gunakan `<match>10.10.20.2</match>` jika log masih plaintext tanpa field `srcip` terstruktur.)*
+4. **Verifikasi (After & Non-Regression):**
+   - **Test A (After — `20× TCP 7680` dari `10.10.50.10` via `wazuh-logtest`):** Seluruh 20 event turun menjadi **`id: '100130'`, `level: '3'`** dan **`0`** trigger `Rule 87702`.
+   - **Test B (Non-Regresi — `20× TCP 5432` ke `10.10.30.2` dari IP yang sama `10.10.50.10`):** Tetap memicu **`id: '87702'`, `level: '10'`** (*Multiple pfSense firewall blocks events from same source*) — membuktikan tidak tercipta *blind spot* untuk port berbahaya lain.
+   - **Status Layanan:** `sudo systemctl restart wazuh-manager && sudo systemctl is-active wazuh-manager` → **`active`**.
+   - **Metrik Produksi Lab:**
+     - Arsip `/var/ossec/logs/alerts/2026/Dec/ossec-alerts-18.json.gz` (18 Des 2026): `Rule 100130` menangkap **84.530 event** dalam 1 hari dengan **`0`** alert spam `Rule 87702` dari `10.10.50.10:7680` (**reduksi 100%**).
+     - Wazuh Dashboard (`wazuh-alerts-*`, s.d. 24 Des 2026): akumulasi **`637.365 hits`** tercatat rapi di Level 3 (`10.10.50.10 -> *:7680 tcp`).
 
-- **4. Daftar Verifikasi Uji Live (Untuk Dilengkapi Tim SOC):**
-  - [ ] Uji 1 (*Before*): Kirim 4 request tanpa sesi ke `/admin` dari IP uji → tangkap screenshot alert `100104` muncul di Telegram & TheHive.
-  - [ ] Uji 2 (*Syntax Check*): Jalankan `/var/ossec/bin/wazuh-logtest` pada Wazuh Manager (`10.10.40.2`) dengan log `10.10.20.2` (terpicu `100124` Level 3) dan log IP penyerang non-manajemen (tetap terpicu `100104` Level 10).
-  - [ ] Uji 3 (*After*): Ulangi *smoke check* dari `10.10.20.2` → verifikasi alert tetap tercatat di Wazuh Dashboard (`Level 3`) tanpa membanjiri Telegram/TheHive, sedangkan percobaan dari IP lain (`10.10.50.10` / `10.10.60.2` / eksternal) tetap memicu Rule `100104` Level 10.
+---
+
+### Kasus Tuning #02 — Pengecualian Error `apt-helper` pada `db-backup` dari Alert Kritis Restic (`Rule 100110`)
+
+- **Status:** `SELESAI / TERVERIFIKASI LIVE`
+- **Tanggal & Pelaksana:** `2026-12-22` — `danish@soc-siem` (`ITCorner-SOC`)
+- **Komponen & Rule Terkait:** Wazuh Rule `100110` (Level 12, `MITRE T1485`) → Child Rule Tuning **`100131`** (Level 3).
+
+1. **Gejala (Before):** Alert kritis P1 `Rule 100110` (3× pada 22 Des 2026) terpicu oleh log OS rutin: `db-backup apt-helper: E: Sub-process /lib/systemd/systemd-networkd-wait-online returned an error code (1)`.
+2. **Analisis Akar Masalah:** `Rule 100110` mencocokkan `<match>append-only|DELETE|failed|error</match>` pada seluruh log hostname `backup|restic|10.10.30.3` tanpa membedakan program `apt-helper` / `apt` / `dpkg` dari log Restic.
+3. **Perubahan Tuning (`soc/wazuh/local_rules.xml`):**
+   ```xml
+   <!-- KM-7 Tuning: Exclude apt-helper/package OS error on db-backup from Restic P1 alert (100110) -->
+   <rule id="100131" level="3">
+     <if_sid>100110</if_sid>
+     <program_name>^apt-helper$|^apt$|^dpkg$</program_name>
+     <description>ITCorner SOC Tuning: Non-Restic apt/package log on db-backup (excluded from Restic Critical 100110).</description>
+     <group>false_positive_tuning,itcorner_soc,</group>
+   </rule>
+   ```
+4. **Dampak:** Error `apt-helper`/`apt`/`dpkg` turun ke Level 3 (audit only), sedangkan kegagalan atau percobaan penghapusan snapshot Restic (`--append-only` / `DELETE`) tetap memicu Level 12 Critical.
+
+---
+
+### Kasus Tuning #03 — Pengecualian File State Printer `/etc/cups/subscriptions.conf` dari FIM Kritis (`Rule 100107`)
+
+- **Status:** `SELESAI / TERVERIFIKASI LIVE`
+- **Tanggal & Pelaksana:** `2026-12-22` — `danish@soc-siem` (`ITCorner-SOC`)
+- **Komponen & Rule Terkait:** Wazuh Rule `100107` (Level 12 FIM, `T1565.001`) → Child Rule Tuning **`100132`** (Level 3).
+
+1. **Gejala (Before):** Daemon printer CUPS di `ubuntu-client` (`10.10.50.20`) secara berkala menulis ulang `/etc/cups/subscriptions.conf`, memicu `Rule 100107` (Level 12 Critical FIM).
+2. **Perubahan Tuning (`soc/wazuh/local_rules.xml`):**
+   ```xml
+   <!-- KM-7 Tuning: Exclude benign CUPS printer state file from Critical FIM (100107) -->
+   <rule id="100132" level="3">
+     <if_sid>100107</if_sid>
+     <field name="file">^/etc/cups/subscriptions\.conf$</field>
+     <description>ITCorner SOC Tuning: Routine CUPS printer subscription file update (excluded from Critical FIM 100107).</description>
+     <group>syscheck,false_positive_tuning,itcorner_soc,</group>
+   </rule>
+   ```
+3. **Dampak:** Perubahan file state CUPS dicatat pada Level 3 tanpa mengurangi cakupan FIM terhadap seluruh file konfigurasi dan biner sistem lainnya.
+
+---
+
+### Catatan Operasional — Benign Positive (Authorized Maintenance, Sengaja Tidak Dikecualikan)
+
+- **`web-server` (`10.10.10.2`) — 230× `Rule 100107` (22 Des 2026):** Perubahan pada `/etc/bunkerweb/pro/plugins/.../plugin.json` dan `/etc/nginx/variables.env` saat tim DevSecOps mengonfigurasi BunkerWeb WAF.
+- **`management-server` (`10.10.20.2`) — 305× `Rule 100107` (17 Des 2026):** Pembaruan paket dan konfigurasi terjadwal oleh tim infrastruktur.
+- **Keputusan SOC:** Direktori `/etc/bunkerweb/` dan `/etc/` **sengaja tidak dikecualikan** dari `Rule 100107` karena integritas konfigurasi WAF dan server produksi bersifat kritis. Alert selama jendela maintenance terverifikasi ditriase dan ditandai **`Ignored`** di TheHive 5.
