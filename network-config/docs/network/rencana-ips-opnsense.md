@@ -1,13 +1,13 @@
 # Rencana Suricata IPS pada OPNsense Edge dan Internal
 
-**Versi:** 1.0 (Revisi 3) - November 2026  
+**Versi:** 1.1 (Revisi 4) - Desember 2026  
 **PIC Network:** Muhammad Danish  
 **Koordinasi SOC:** Nur Arsyika Juana  
-**Status:** Target Arsitektur RPP Rev.3 (12 VM) & Integrasi Ruleset Kustom.
+**Status:** Target Arsitektur RPP Rev.4 (13 VM, BunkerWeb WAF, Hybrid Honeypot) & Integrasi Ruleset Kustom (`SID 1000001–1000006`).
 
 ## 1. Tujuan dan Kondisi Saat Ini
 
-Tim menetapkan Suricata sebagai Intrusion Prevention System (IPS) pada Edge dan Internal OPNsense. Target utamanya adalah mendeteksi serta memblokir paket berbahaya secara *inline* berdasarkan aturan deteksi kustom `itcorner-local.rules` (SID 1000001–1000004), lalu meneruskan telemetri event ke Wazuh SIEM melalui format EVE JSON / Syslog. Firewall tetap bertanggung jawab atas penyaringan paket L3/L4, sementara Suricata menginspeksi muatan protokol dan anomali alur data secara mendalam. Proteksi aplikasi web HTTPS tetap didukung oleh Reverse Proxy Nginx dan ModSecurity WAF dengan OWASP Core Rule Set (CRS).
+Tim menetapkan Suricata sebagai Intrusion Prevention System (IPS) pada Edge dan Internal OPNsense. Target utamanya adalah mendeteksi serta memblokir paket berbahaya secara *inline* berdasarkan aturan deteksi kustom `itcorner-local.rules` (SID `1000001–1000006`), lalu meneruskan telemetri event ke Wazuh SIEM melalui format EVE JSON / Syslog. Firewall tetap bertanggung jawab atas penyaringan paket L3/L4, sementara Suricata menginspeksi muatan protokol dan anomali alur data secara mendalam. Proteksi aplikasi web HTTPS didukung oleh **BunkerWeb WAF** (berbasis Nginx TLS dan ModSecurity/OWASP CRS).
 
 ## 2. Tahapan Pengerjaan
 
@@ -34,6 +34,8 @@ Hardware offloading (LRO, TSO, Checksum Offload) dinonaktifkan pada kedua firewa
 | **1000002** | **Potential SSH Brute-Force on Web Server:** Percobaan koneksi SSH berulang (>5 koneksi dalam 60 detik) ke port 22 `10.10.10.2`. | Alert | Drop / Block Source | Edge & Internal OPNsense |
 | **1000003** | **Unauthorized Direct Database Access Attempt:** Percobaan akses langsung ke port PostgreSQL 5432 dari sumber mana pun selain Web Server (`!10.10.10.2 -> 10.10.30.2:5432`). | Alert | **INLINE DROP** | Internal OPNsense (Trunk `em1`) |
 | **1000004** | **SQL Injection Attempt in HTTP URI:** Percobaan injeksi SQL dengan pola `UNION ... SELECT` pada URI HTTP menuju Web Server DMZ. | Alert | Drop / WAF Handshake | Edge OPNsense (Parent DMZ) |
+| **1000005** | **Honeypot Probe or SYN Scan:** Lonjakan koneksi SYN menuju `honeypot-server` (`10.10.10.3`). | Alert | Alert (Observasi Deception) | Edge & Internal OPNsense |
+| **1000006** | **Honeypot Unauthorized Egress / Pivoting:** Upaya koneksi keluar dari `10.10.10.3` menuju tujuan selain Wazuh (`10.10.40.2`). | Alert | **INLINE DROP** | Edge OPNsense (Parent DMZ) |
 
 ## 5. Koordinasi Logging dengan Wazuh SIEM
 

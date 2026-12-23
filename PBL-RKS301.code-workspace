@@ -1,7 +1,28 @@
 {
 	"folders": [
 		{
+			"name": "PBL-RKS301 (Root)",
 			"path": "."
+		},
+		{
+			"name": "App (itcorner-id)",
+			"path": "itcorner-id"
+		},
+		{
+			"name": "Infra (BunkerWeb & Honeypot)",
+			"path": "infra"
+		},
+		{
+			"name": "SOC (Wazuh & SOC-IR)",
+			"path": "soc"
+		},
+		{
+			"name": "Database (PostgreSQL & Restic)",
+			"path": "database"
+		},
+		{
+			"name": "Network (OPNsense & Suricata)",
+			"path": "network-config"
 		}
 	],
 	"settings": {}

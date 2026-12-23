@@ -1,8 +1,8 @@
 # Panduan Konfigurasi Firewall Edge & Internal OPNsense
 
-**Versi:** 1.0 (Revisi 3) - November 2026  
+**Versi:** 1.1 (Revisi 4) - Desember 2026  
 **Penanggung Jawab:** Muhammad Danish - System Integrator & Network Defender  
-**Status:** Baseline Terverifikasi ATS & Arsitektur RPP Rev.3 (12 VM).
+**Status:** Baseline Arsitektur RPP Rev.4 (13 VM, BunkerWeb WAF, Hybrid Honeypot `10.10.10.3`).
 
 Dokumen ini memuat panduan implementasi teknis segmentasi jaringan, antarmuka VLAN, perutean bertingkat (*Dual-Tier Routing*), integrasi Tailscale Subnet Router, dan persiapan Suricata IPS pada firewall OPNsense Edge dan Internal.
 
@@ -17,7 +17,7 @@ Infrastruktur dibangun di atas VMware Workstation menggunakan Custom LAN Segment
 | **Edge OPNsense** (WAN) | `vtnet0` / `em0` | NAT / Bridged (Lab) | Mengikuti DHCP Lab | - | Akses internet publik, NAT keluar |
 | **Edge OPNsense** (Transit) | `vtnet1` / `em1` | `PBL-TRANSIT` | `10.10.1.1/30` | - | Titik interkoneksi ke Internal OPNsense |
 | **Edge OPNsense** (DMZ Parent) | `vtnet2` / `em2` | `PBL-TRUNK-DMZ` | Tanpa IP (Parent) | - | Membawa trunk DMZ |
-| **Edge OPNsense** (DMZ Child) | `vtnet2_vlan10` | `PBL-TRUNK-DMZ` | `10.10.10.1/29` | 10 | Gateway Web/App Server (`10.10.10.2`) |
+| **Edge OPNsense** (DMZ Child) | `vtnet2_vlan10` | `PBL-TRUNK-DMZ` | `10.10.10.1/29` | 10 | Gateway `web-server` (`.2`) & `honeypot-server` (`.3`) |
 | **Edge OPNsense** (Tailscale) | `tailscale0` | Virtual Tunnel | Pool `100.64.0.0/10` | - | Subnet Router: iklan `10.10.10.0/29` & `10.10.20.0/29` |
 | **Internal OPNsense** (Transit) | `em0` | `PBL-TRANSIT` | `10.10.1.2/30` | - | Default gateway mengarah ke `10.10.1.1` |
 | **Internal OPNsense** (Parent) | `em1` | `PBL-TRUNK-INTERNAL` | Tanpa IP (Parent) | - | Trunk pembawa seluruh VLAN internal |
@@ -123,4 +123,7 @@ Infrastruktur dibangun di atas VMware Workstation menggunakan Custom LAN Segment
   * `1000002`: Deteksi Brute Force SSH ke Web Server.
   * `1000003`: Blokir Percobaan Direct Access ke PostgreSQL Port 5432 (Inline Drop).
   * `1000004`: Deteksi SQL Injection pada URI HTTP.
+  * `1000005`: Deteksi SYN Scan / Probe menuju `honeypot-server` (`10.10.10.3`).
+  * `1000006`: Deteksi upaya egress / pivoting ilegal dari `honeypot-server` (`10.10.10.3`) selain ke Wazuh (`10.10.40.2`).
+* Aturan firewall Honeypot **`HP01–HP04`** wajib diaktifkan bersamaan dengan containment UFW host (`infra/honeypot/ufw-anti-pivoting.sh`).
 * Seluruh alert disinkronkan ke file `eve.json` dan dialirkan ke Wazuh SIEM melalui Wazuh Agent yang terpasang pada router / server lokal.

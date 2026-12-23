@@ -201,10 +201,10 @@ jobs:
 
       - name: 3. Deploy Container to Web Server DMZ (10.10.10.2)
         id: deploy
-        run: bash scripts/deploy.sh
+        run: bash ../infra/scripts/deploy.sh
 
       - name: 4. Verify Deployment & Auto-Rollback Check
         if: >-
           (success() || failure()) &&
           (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')
-        run: bash scripts/healthcheck.sh
+        run: bash ../infra/scripts/healthcheck.sh

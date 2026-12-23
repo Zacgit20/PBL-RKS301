@@ -24,3 +24,6 @@ backups/
 
 # Master context, blueprint, & reference documents (local only)
 Context/
+
+# Draft Laporan Akhir (di-commit setelah Bab III-V selesai)
+docs/laporan/*.docx
