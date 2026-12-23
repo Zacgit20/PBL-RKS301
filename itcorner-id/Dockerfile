@@ -21,9 +21,15 @@ WORKDIR /app
 # 5. Salin file requirements.txt untuk instalasi dependensi
 COPY requirements.txt /app/
 
-# 6. Perbarui pip dan instal pustaka Python tanpa menyimpan cache agar image tetap ringan
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+# 6. Perbarui pip & setuptools, instal pustaka Python tanpa cache, dan bersihkan
+#    bundled ensurepip serta build-time SBOM metadata (*.cdx.json) yang memicu
+#    false positive Trivy pada setuptools 70.3.0 (versi aktif terpasang >= 78.1.1)
+RUN pip install --no-cache-dir --upgrade pip setuptools \
+    && pip install --no-cache-dir -r requirements.txt \
+    && rm -rf /usr/local/lib/python3.12/ensurepip/_bundled \
+              /usr/local/lib/python3.12/site-packages/*.dist-info/sboms \
+              /usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json \
+    && find /usr/local/lib/python3.12/site-packages -maxdepth 4 -type f -name "*.cdx.json" -delete
 
 # 7. Salin seluruh kode aplikasi dan migration Alembic dengan kepemilikan non-root
 COPY --chown=appuser:appuser app/ /app/app/
