@@ -1243,6 +1243,7 @@ def upload_payment_proof(order_id):
 
     uploaded_file = request.files.get('payment_proof')
     if uploaded_file is None or not uploaded_file.filename:
+        db.session.rollback()
         flash("Pilih gambar bukti transfer terlebih dahulu.", "warning")
         return redirect(url_for('customer.order_detail', order_id=order.id))
 

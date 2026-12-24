@@ -1,6 +1,7 @@
 import os
 import sys
 from decimal import Decimal
+from io import BytesIO
 from unittest.mock import patch
 
 sys.path.insert(
@@ -104,6 +105,12 @@ def _login_admin(client, admin_id):
     with client.session_transaction() as sess:
         sess["user_id"] = admin_id
         sess["role"] = "Admin"
+
+
+def _login_customer(client, customer_id):
+    with client.session_transaction() as sess:
+        sess["user_id"] = customer_id
+        sess["role"] = "Pelanggan"
 
 
 def _seed_payment(
@@ -369,3 +376,86 @@ def test_process_payment_action_early_returns_roll_back_consistently(f03_app):
         assert db.session.get(Order, ord_bad_status).status == "Dibatalkan"
         assert db.session.get(Payment, pay_bad_status).status == "Menunggu Approval"
         assert db.session.get(Payment, pay_mismatch).status == "Menunggu Approval"
+
+
+@pytest.mark.parametrize(
+    "case_name,form_data,expected_flash",
+    [
+        (
+            "missing_file",
+            {},
+            "pilih gambar bukti transfer terlebih dahulu.",
+        ),
+        (
+            "blank_filename",
+            {"payment_proof": (BytesIO(b""), "")},
+            "pilih gambar bukti transfer terlebih dahulu.",
+        ),
+        (
+            "zero_byte_file",
+            {"payment_proof": (BytesIO(b""), "empty.png")},
+            "file gambar kosong.",
+        ),
+    ],
+)
+def test_upload_payment_proof_empty_or_missing_calls_rollback(
+    f03_app,
+    case_name,
+    form_data,
+    expected_flash,
+):
+    """Pastikan file tidak dikirim, filename kosong, dan file 0-byte selalu memanggil rollback eksplisit."""
+    _, customer_id, order_id, payment_id = _seed_payment(
+        f03_app,
+        order_id=f"ORD-F03-{case_name.upper()}",
+        payment_id=f"PAY-F03-{case_name.upper()}",
+        order_status="Menunggu Pembayaran",
+        payment_status="Menunggu Pembayaran",
+        proof_status=None,
+    )
+    client = f03_app.test_client()
+    _login_customer(client, customer_id)
+
+    locked_tables = []
+    orig_with_for_update = Query.with_for_update
+
+    def spy_with_for_update(self, *args, **kwargs):
+        entity_tables = [
+            desc["entity"].__tablename__
+            for desc in self.column_descriptions
+            if desc.get("entity") is not None and hasattr(desc["entity"], "__tablename__")
+        ]
+        locked_tables.extend(entity_tables)
+        return orig_with_for_update(self, *args, **kwargs)
+
+    post_kwargs = {"follow_redirects": False}
+    if form_data:
+        post_kwargs["content_type"] = "multipart/form-data"
+
+    with patch.object(Query, "with_for_update", autospec=True, side_effect=spy_with_for_update), patch(
+        "app.routes.customer.db.session.rollback",
+        wraps=db.session.rollback,
+    ) as spy_rb:
+        resp = client.post(
+            f"/orders/{order_id}/payment-proof",
+            data=form_data,
+            **post_kwargs,
+        )
+
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith(f"/orders/{order_id}")
+    assert locked_tables == [
+        "orders",
+        "payments",
+        "order_cancellation_requests",
+    ]
+    assert spy_rb.call_count >= 1
+
+    with client.session_transaction() as sess:
+        flashes = [msg.lower() for _, msg in sess.get("_flashes", [])]
+    assert any(expected_flash in msg for msg in flashes), f"Unexpected flashes: {flashes}"
+
+    with f03_app.app_context():
+        assert db.session.get(Order, order_id).status == "Menunggu Pembayaran"
+        assert db.session.get(Payment, payment_id).status == "Menunggu Pembayaran"
+        assert PaymentProof.query.filter_by(payment_id=payment_id).count() == 0
