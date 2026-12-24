@@ -269,8 +269,8 @@ def test_checkout_when_midtrans_disabled_rejects_midtrans(midtrans_app):
         ("capture", "accept", "200", "Disetujui", "Diproses", 8),
         ("capture", "challenge", "200", "Menunggu Approval", "Menunggu Pembayaran", 8),
         ("pending", None, "201", "Menunggu Pembayaran", "Menunggu Pembayaran", 8),
-        ("deny", "deny", "202", "Ditolak", "Menunggu Pembayaran", 8),
-        ("failure", None, "200", "Ditolak", "Menunggu Pembayaran", 8),
+        ("deny", "deny", "202", "Ditolak", "Dibatalkan", 10),
+        ("failure", None, "200", "Ditolak", "Dibatalkan", 10),
         ("cancel", None, "200", "Dibatalkan", "Dibatalkan", 10),
         ("expire", None, "202", "Dibatalkan", "Dibatalkan", 10),
     ],
@@ -527,14 +527,47 @@ def test_midtrans_timeout_returns_safe_error_without_secret(midtrans_app):
 
 
 def test_midtrans_rejected_payment_blocks_token_retry_and_prompts_new_order(midtrans_app):
-    user_id, _ = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-REJ", qty=1)
+    user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-REJ", qty=1)
+    client = midtrans_app.test_client()
+
+    gross_str = f"{int(total)}.00"
+    deny_payload = {
+        "order_id": "ORD-MID-REJ",
+        "status_code": "202",
+        "gross_amount": gross_str,
+        "transaction_status": "deny",
+        "fraud_status": "deny",
+        "transaction_id": "tx-mid-rej-deny",
+        "payment_type": "credit_card",
+        "signature_key": _make_signature("ORD-MID-REJ", "202", gross_str),
+    }
+    resp_deny = client.post("/payments/midtrans/notification", json=deny_payload)
+    assert resp_deny.status_code == 200
+
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-MID-REJ").first()
-        p.status = "Ditolak"
-        p.snap_token = None
-        db.session.commit()
+        o = db.session.get(Order, "ORD-MID-REJ")
+        prod = Product.query.first()
+        assert p.status == "Ditolak"
+        assert o.status == "Dibatalkan"
+        assert prod.stock == 10
 
-    client = midtrans_app.test_client()
+    # Notification lanjutan (expire) tidak boleh mengembalikan stok dua kali
+    expire_payload = {
+        "order_id": "ORD-MID-REJ",
+        "status_code": "202",
+        "gross_amount": gross_str,
+        "transaction_status": "expire",
+        "transaction_id": "tx-mid-rej-exp",
+        "payment_type": "credit_card",
+        "signature_key": _make_signature("ORD-MID-REJ", "202", gross_str),
+    }
+    resp_exp = client.post("/payments/midtrans/notification", json=expire_payload)
+    assert resp_exp.status_code == 200
+    with midtrans_app.app_context():
+        prod = Product.query.first()
+        assert prod.stock == 10
+
     _login(client, user_id)
 
     with patch("app.utils.midtrans_service.requests.post") as mock_post:
@@ -588,3 +621,92 @@ def test_order_detail_snap_ui_guards_for_load_failure_and_reopen(midtrans_app):
     assert "isSnapOpen" in html
     assert "resetButton()" in html
     assert "Skrip Midtrans Snap gagal dimuat di browser" in html
+
+
+def test_midtrans_csrf_enforced_for_token_and_exempt_for_webhook(midtrans_app):
+    import re
+
+    user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-CSRF", qty=1)
+    with midtrans_app.app_context():
+        p = Payment.query.filter_by(order_id="ORD-MID-CSRF").first()
+        p.snap_token = None
+        db.session.commit()
+    client = midtrans_app.test_client()
+    _login(client, user_id)
+
+    midtrans_app.config["WTF_CSRF_ENABLED"] = True
+    try:
+        resp_no_csrf = client.post("/orders/ORD-MID-CSRF/midtrans/token")
+        assert resp_no_csrf.status_code == 400
+
+        detail_resp = client.get("/orders/ORD-MID-CSRF")
+        assert detail_resp.status_code == 200
+        match = re.search(
+            r'<meta\s+name="csrf-token"\s+content="([^"]+)"',
+            detail_resp.get_data(as_text=True),
+        )
+        assert match is not None
+        csrf_token = match.group(1)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {"token": "snap-csrf-ok"}
+        with patch("app.utils.midtrans_service.requests.post", return_value=mock_resp):
+            resp_with_csrf = client.post(
+                "/orders/ORD-MID-CSRF/midtrans/token",
+                headers={"X-CSRFToken": csrf_token},
+            )
+        assert resp_with_csrf.status_code == 200
+        assert resp_with_csrf.get_json()["snap_token"] == "snap-csrf-ok"
+
+        gross_str = f"{int(total)}.00"
+        webhook_payload = {
+            "order_id": "ORD-MID-CSRF",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "transaction_id": "tx-mid-csrf-settle",
+            "payment_type": "qris",
+            "signature_key": _make_signature("ORD-MID-CSRF", "200", gross_str),
+        }
+        resp_webhook = client.post("/payments/midtrans/notification", json=webhook_payload)
+        assert resp_webhook.status_code == 200
+    finally:
+        midtrans_app.config["WTF_CSRF_ENABLED"] = False
+
+
+def test_midtrans_webhook_pending_cancellation_holds_order_status_and_stock(midtrans_app):
+    user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-HOLD", qty=2)
+    with midtrans_app.app_context():
+        cancel_req = OrderCancellationRequest(
+            order_id="ORD-MID-HOLD",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+        )
+        db.session.add(cancel_req)
+        db.session.commit()
+
+    client = midtrans_app.test_client()
+    gross_str = f"{int(total)}.00"
+    payload = {
+        "order_id": "ORD-MID-HOLD",
+        "status_code": "200",
+        "gross_amount": gross_str,
+        "transaction_status": "settlement",
+        "transaction_id": "tx-mid-hold-settle",
+        "payment_type": "bank_transfer",
+        "signature_key": _make_signature("ORD-MID-HOLD", "200", gross_str),
+    }
+    resp = client.post("/payments/midtrans/notification", json=payload)
+    assert resp.status_code == 200
+    assert "menunggu peninjauan pembatalan admin" in resp.get_data(as_text=True).lower()
+
+    with midtrans_app.app_context():
+        order = db.session.get(Order, "ORD-MID-HOLD")
+        payment = Payment.query.filter_by(order_id="ORD-MID-HOLD").first()
+        prod = Product.query.first()
+        assert order.status == "Menunggu Pembayaran"
+        assert payment.status == "Disetujui"
+        assert prod.stock == 8

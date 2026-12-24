@@ -23,7 +23,7 @@ from flask import (
     send_file
 )
 
-from sqlalchemy import func, case, or_
+from sqlalchemy import and_, case, func, or_
 
 from app.extensions import db
 from app.models import (
@@ -59,7 +59,13 @@ def admin_dashboard():
             func.coalesce(
                 func.sum(
                     case(
-                        (Payment.status == 'Disetujui', Payment.amount_num),
+                        (
+                            and_(
+                                Payment.status == 'Disetujui',
+                                Order.status != 'Dibatalkan',
+                            ),
+                            Payment.amount_num,
+                        ),
                         else_=0
                     )
                 ),
@@ -74,7 +80,13 @@ def admin_dashboard():
 
             func.count(
                 case(
-                    (Payment.status == 'Disetujui', 1)
+                    (
+                        and_(
+                            Payment.status == 'Disetujui',
+                            Order.status != 'Dibatalkan',
+                        ),
+                        1,
+                    )
                 )
             ).label('disetujui'),
 
@@ -84,6 +96,8 @@ def admin_dashboard():
                 )
             ).label('ditolak')
 
+        ).select_from(Payment).join(
+            Order, Payment.order_id == Order.id
         ).one()
 
         # =========================
@@ -108,8 +122,11 @@ def admin_dashboard():
         daily_revenue = db.session.query(
             func.date(Payment.payment_date).label('tanggal'),
             func.sum(Payment.amount_num).label('omzet')
+        ).join(
+            Order, Payment.order_id == Order.id
         ).filter(
             Payment.status == 'Disetujui',
+            Order.status != 'Dibatalkan',
             Payment.payment_date >= start_date,
             Payment.payment_date < end_date
         ).group_by(
@@ -542,7 +559,7 @@ def save_product():
 
         except ValueError as error:
             flash(str(error), "danger")
-            return redirect(url_for("admin_products"))
+            return redirect(url_for("admin.admin_products"))
 
     # 7. UPDATE PRODUK (menggunakan PostgreSQL)
     if product_id:
@@ -1420,8 +1437,12 @@ def _get_approved_report_data(start_date, end_date):
     payments = Payment.query.join(
         User,
         Payment.user_id == User.id
+    ).join(
+        Order,
+        Payment.order_id == Order.id
     ).filter(
         Payment.status == 'Disetujui',
+        Order.status != 'Dibatalkan',
         Payment.payment_date >= start_datetime,
         Payment.payment_date < end_datetime
     ).order_by(
@@ -1545,8 +1566,8 @@ def admin_export_report_pdf():
 def _safe_excel_text(value):
     """Cegah teks tidak tepercaya dieksekusi sebagai formula Excel."""
     text = str(value if value is not None else "")
-    check = text.lstrip(" \\t\\r\\n")
-    if check.startswith(("=", "+", "-", "@")):
+    check = text.lstrip(" \t\r\n")
+    if text.startswith(("\t", "\r")) or check.startswith(("=", "+", "-", "@")):
         return "'" + text
     return text
 
@@ -1800,6 +1821,7 @@ def process_cancellation_action():
             if payment is not None and payment.status in (
                 'Menunggu Pembayaran',
                 'Menunggu Approval',
+                'Disetujui',
             ):
                 payment.status = 'Dibatalkan'
             restore_order_stock_once(order, cancel_req)

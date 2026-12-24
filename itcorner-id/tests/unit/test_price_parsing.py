@@ -159,3 +159,46 @@ def test_admin_add_and_edit_product_preserves_price(admin_app):
         with admin_app.app_context():
             refreshed = db.session.get(Product, pid)
             assert refreshed.price_num == Decimal("3450000.00")
+
+
+def test_admin_save_product_invalid_image_redirects_safely_no_500(admin_app):
+    from io import BytesIO
+
+    client = admin_app.test_client()
+    with admin_app.app_context():
+        admin = User.query.filter_by(role="Admin").first()
+        admin_id = admin.id
+
+    with client.session_transaction() as sess:
+        sess["user_id"] = admin_id
+        sess["role"] = "Admin"
+
+    resp = client.post(
+        "/admin/product/save",
+        data={
+            "name": "Router Invalid Image Test",
+            "category": "Networking",
+            "brand": "MikroTik",
+            "price": "1500000",
+            "stock": "5",
+            "description": "Uji error redirect",
+            "specs": "Specs",
+            "image_file": (BytesIO(b"not-a-valid-image"), "bad.png"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/admin/products")
+
+
+def test_safe_excel_text_sanitizes_formula_and_whitespace_prefixes():
+    from app.routes.admin import _safe_excel_text
+
+    assert _safe_excel_text("=1+1") == "'=1+1"
+    assert _safe_excel_text(" =1+1") == "' =1+1"
+    assert _safe_excel_text("\t=1+1") == "'\t=1+1"
+    assert _safe_excel_text("\r+1") == "'\r+1"
+    assert _safe_excel_text("\n@SUM(A1)") == "'\n@SUM(A1)"
+    assert _safe_excel_text("\tplain") == "'\tplain"
+    assert _safe_excel_text("t=normal text") == "t=normal text"

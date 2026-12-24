@@ -222,13 +222,13 @@ def map_midtrans_status(transaction_status, fraud_status=None):
             return ("Disetujui", "Diproses", "approved")
         if fraud == "challenge":
             return ("Menunggu Approval", "Menunggu Pembayaran", "challenge")
-        return ("Ditolak", "Menunggu Pembayaran", "rejected")
+        return ("Ditolak", "Dibatalkan", "rejected")
 
     if tx_status == "pending":
         return ("Menunggu Pembayaran", "Menunggu Pembayaran", "pending")
 
     if tx_status in ("deny", "failure"):
-        return ("Ditolak", "Menunggu Pembayaran", "rejected")
+        return ("Ditolak", "Dibatalkan", "rejected")
 
     if tx_status in ("cancel", "expire"):
         return ("Dibatalkan", "Dibatalkan", "cancelled")
@@ -407,7 +407,7 @@ def apply_midtrans_notification(payload, server_key):
         payment.status = target_payment_status
         order.status = target_order_status
 
-        if outcome == "cancelled":
+        if outcome in ("cancelled", "rejected"):
             _restore_stock_once_from_gateway(order, payment)
 
         db.session.commit()
