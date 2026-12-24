@@ -38,7 +38,14 @@ from app.models import (
     ActivationRequest
 )
 from app.utils import format_rupiah, get_current_date_indo, escape_ilike_pattern
-from app.utils.cancellations import restore_order_stock_once
+from app.utils.cancellations import (
+    reserve_order_stock_if_restored,
+    restore_order_stock_once,
+)
+from app.utils.midtrans_service import (
+    MIDTRANS_PAYMENT_METHOD,
+    _restore_stock_once_from_gateway,
+)
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -978,6 +985,9 @@ def admin_payments():
     pending_count = Payment.query.filter_by(
         status='Menunggu Approval'
     ).count()
+    reconciliation_count = Payment.query.filter_by(
+        status='Perlu Rekonsiliasi'
+    ).count()
 
     query = Payment.query.join(User)
 
@@ -995,7 +1005,8 @@ def admin_payments():
     allowed_statuses = (
         'Menunggu Approval',
         'Disetujui',
-        'Ditolak'
+        'Ditolak',
+        'Perlu Rekonsiliasi',
     )
 
     if status_filter in allowed_statuses:
@@ -1076,7 +1087,17 @@ def admin_payments():
             ),
             'proof_rejection_reason': (
                 latest_proof.rejection_reason if latest_proof else None
-            )
+            ),
+            'is_midtrans': payment.method == MIDTRANS_PAYMENT_METHOD,
+            'midtrans_transaction_id': payment.midtrans_transaction_id,
+            'midtrans_transaction_status': payment.midtrans_transaction_status,
+            'midtrans_payment_type': payment.midtrans_payment_type,
+            'midtrans_fraud_status': payment.midtrans_fraud_status,
+            'midtrans_notified_at': (
+                payment.midtrans_notified_at.strftime('%d-%m-%Y %H:%M')
+                if payment.midtrans_notified_at else '-'
+            ),
+            'stock_restored_by_gateway': bool(payment.stock_restored_by_gateway),
         }
 
     payments = [payment_view(p) for p in payment_records]
@@ -1098,6 +1119,7 @@ def admin_payments():
         payments=payments,
         selected_payment=selected_payment,
         pending_count=pending_count,
+        reconciliation_count=reconciliation_count,
         search_query=q,
         status_filter=status_filter
     )
@@ -1128,18 +1150,55 @@ def process_payment_action():
         return redirect(url_for('admin.admin_payments', inv=payment_id))
 
     try:
+        # Pre-read non-lock untuk mengambil metadata relasi tanpa mengunci Payment lebih dulu.
+        payment_meta = (
+            db.session.query(Payment.order_id, Payment.user_id)
+            .filter_by(id=payment_id)
+            .first()
+        )
+
+        if not payment_meta:
+            flash("Pembayaran tidak ditemukan.", "error")
+            return redirect(url_for('admin.admin_payments'))
+
+        # Urutan penguncian wajib konsisten dengan webhook & pembatalan:
+        # Order -> Payment -> PaymentProof -> OrderCancellationRequest
+        order = (
+            Order.query
+            .filter_by(id=payment_meta.order_id, user_id=payment_meta.user_id)
+            .with_for_update()
+            .first()
+        )
+
         payment = (
             Payment.query
-            .filter_by(id=payment_id)
+            .filter_by(
+                id=payment_id,
+                order_id=payment_meta.order_id,
+                user_id=payment_meta.user_id,
+            )
             .with_for_update()
             .first()
         )
 
         if not payment:
+            db.session.rollback()
             flash("Pembayaran tidak ditemukan.", "error")
             return redirect(url_for('admin.admin_payments'))
 
-        if payment.method == 'Midtrans Snap':
+        if payment.status == 'Perlu Rekonsiliasi':
+            db.session.rollback()
+            flash(
+                "Pembayaran berstatus Perlu Rekonsiliasi tidak dapat diproses melalui "
+                "approval transfer manual.",
+                "warning"
+            )
+            return redirect(
+                url_for('admin.admin_payments', inv=payment_id)
+            )
+
+        if payment.method == MIDTRANS_PAYMENT_METHOD:
+            db.session.rollback()
             flash(
                 "Pembayaran Midtrans Snap diverifikasi otomatis melalui notifikasi Midtrans.",
                 "warning"
@@ -1149,20 +1208,20 @@ def process_payment_action():
             )
 
         if payment.status != 'Menunggu Approval':
+            db.session.rollback()
             flash("Pembayaran ini tidak sedang menunggu persetujuan.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
             )
 
-        # Pastikan pesanan terkait tersedia dan masih menunggu pembayaran.
-        order = (
-            Order.query
-            .filter_by(id=payment.order_id, user_id=payment.user_id)
-            .with_for_update()
-            .first()
-        )
-
-        if not order or order.status != 'Menunggu Pembayaran':
+        # Pastikan pesanan terkait tersedia, cocok dengan payment, dan masih menunggu pembayaran.
+        if (
+            not order
+            or payment.order_id != order.id
+            or payment.user_id != order.user_id
+            or order.status != 'Menunggu Pembayaran'
+        ):
+            db.session.rollback()
             flash("Status pesanan tidak memungkinkan verifikasi pembayaran.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
@@ -1181,6 +1240,7 @@ def process_payment_action():
         )
 
         if not latest_proof or latest_proof.review_status != 'Menunggu':
+            db.session.rollback()
             flash("Bukti transfer belum tersedia atau sudah diproses.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
@@ -1706,6 +1766,14 @@ def admin_cancellations():
             'previous_order_status': req.previous_order_status,
             'current_order_status': req.order.status if req.order else '-',
             'payment_status': payment.status if payment else '-',
+            'payment_method': payment.method if payment else '-',
+            'is_midtrans': bool(payment and payment.method == MIDTRANS_PAYMENT_METHOD),
+            'midtrans_transaction_status': payment.midtrans_transaction_status if payment else None,
+            'midtrans_transaction_id': payment.midtrans_transaction_id if payment else None,
+            'needs_reconciliation': bool(payment and payment.status == 'Perlu Rekonsiliasi'),
+            'paid_while_pending': bool(
+                payment and payment.status == 'Disetujui' and req.status == 'Menunggu Persetujuan'
+            ),
             'total_amount': format_rupiah(req.order.total_amount) if req.order else '-',
             'reason_category': req.reason_category,
             'reason_detail': req.reason_detail,
@@ -1785,11 +1853,16 @@ def process_cancellation_action():
             .first()
         )
 
-        cancel_req = (
+        all_cancel_reqs = (
             OrderCancellationRequest.query
-            .filter_by(id=cancellation_id)
+            .filter_by(order_id=cancel_meta.order_id)
+            .order_by(OrderCancellationRequest.id.asc())
             .with_for_update()
-            .first()
+            .all()
+        )
+        cancel_req = next(
+            (req for req in all_cancel_reqs if req.id == cancellation_id),
+            None,
         )
 
         if not cancel_req:
@@ -1815,27 +1888,78 @@ def process_cancellation_action():
         cancel_req.reviewed_at = now
         cancel_req.admin_decision_note = reason or None
 
+        flash_category = "success"
         if action == 'approve':
             cancel_req.status = 'Disetujui'
             order.status = 'Dibatalkan'
-            if payment is not None and payment.status in (
+            restore_order_stock_once(order, cancel_req)
+            if payment is not None and payment.method == MIDTRANS_PAYMENT_METHOD and payment.status == 'Disetujui':
+                payment.status = 'Perlu Rekonsiliasi'
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan. "
+                    "Pembayaran Midtrans yang sudah disetujui ditandai Perlu Rekonsiliasi."
+                )
+            elif payment is not None and payment.status in (
                 'Menunggu Pembayaran',
                 'Menunggu Approval',
                 'Disetujui',
             ):
                 payment.status = 'Dibatalkan'
-            restore_order_stock_once(order, cancel_req)
-            success_msg = (
-                f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
-            )
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
+                )
+            else:
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
+                )
             log_action = "CANCELLATION APPROVED"
         else:
             cancel_req.status = 'Ditolak'
-            success_msg = (
-                f"Permintaan pembatalan pesanan {order.id} ditolak. "
-                f"Pesanan tetap berstatus {order.status}."
-            )
-            log_action = "CANCELLATION REJECTED"
+            if (
+                payment is not None
+                and payment.status == 'Disetujui'
+                and order.status == 'Menunggu Pembayaran'
+            ):
+                reserved_ok, _ = reserve_order_stock_if_restored(
+                    order, payment, all_cancel_reqs
+                )
+                if reserved_ok:
+                    order.status = 'Diproses'
+                    success_msg = (
+                        f"Permintaan pembatalan pesanan {order.id} ditolak. "
+                        "Karena pembayaran sudah disetujui, status pesanan diperbarui menjadi Diproses."
+                    )
+                    log_action = "CANCELLATION REJECTED (SYNCED PROCESSING)"
+                else:
+                    order.status = 'Dibatalkan'
+                    payment.status = 'Perlu Rekonsiliasi'
+                    flash_category = "warning"
+                    success_msg = (
+                        f"Permintaan pembatalan pesanan {order.id} ditolak, tetapi stok produk "
+                        "tidak mencukupi untuk mengaktifkan kembali pesanan. Pesanan dibatalkan "
+                        "dan pembayaran ditandai Perlu Rekonsiliasi."
+                    )
+                    log_action = "CANCELLATION REJECTED (RECONCILIATION REQUIRED)"
+            elif (
+                payment is not None
+                and payment.method == MIDTRANS_PAYMENT_METHOD
+                and payment.status in ('Dibatalkan', 'Ditolak')
+                and order.status == 'Menunggu Pembayaran'
+            ):
+                order.status = 'Dibatalkan'
+                _restore_stock_once_from_gateway(order, payment)
+                flash_category = "warning"
+                success_msg = (
+                    f"Permintaan pembatalan pesanan {order.id} ditolak, tetapi pembayaran Midtrans "
+                    f"sudah berstatus {payment.status}. Pesanan disinkronkan menjadi Dibatalkan."
+                )
+                log_action = "CANCELLATION REJECTED (SYNCED GATEWAY CANCELLED)"
+            else:
+                success_msg = (
+                    f"Permintaan pembatalan pesanan {order.id} ditolak. "
+                    f"Pesanan tetap berstatus {order.status}."
+                )
+                log_action = "CANCELLATION REJECTED"
 
         db.session.commit()
 
@@ -1846,7 +1970,7 @@ def process_cancellation_action():
             cancel_req.id,
             order.id,
         )
-        flash(success_msg, "success")
+        flash(success_msg, flash_category)
 
     except Exception:
         db.session.rollback()

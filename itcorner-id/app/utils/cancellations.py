@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.models import Payment, Product
+from app.models import OrderCancellationRequest, Payment, Product
 
 CANCELLATION_REASON_CATEGORIES = (
     "Berubah pikiran",
@@ -137,6 +137,15 @@ def restore_order_stock_once(order, cancel_request):
     if cancel_request.stock_restored:
         return False
 
+    existing_cancel_restored = (
+        OrderCancellationRequest.query
+        .filter_by(order_id=order.id, stock_restored=True)
+        .first()
+    )
+    if existing_cancel_restored is not None:
+        cancel_request.stock_restored = True
+        return False
+
     gateway_restored = (
         Payment.query
         .filter_by(order_id=order.id, stock_restored_by_gateway=True)
@@ -156,6 +165,7 @@ def restore_order_stock_once(order, cancel_request):
         products = (
             Product.query
             .filter(Product.id.in_(list(product_quantities.keys())))
+            .order_by(Product.id.asc())
             .with_for_update()
             .all()
         )
@@ -167,3 +177,50 @@ def restore_order_stock_once(order, cancel_request):
 
     cancel_request.stock_restored = True
     return True
+
+
+def reserve_order_stock_if_restored(order, payment, cancel_requests):
+    """Pesan kembali stok secara deterministik jika sebelumnya sempat dikembalikan.
+
+    Mengembalikan tuple ``(reserved_ok, was_previously_restored)``.
+    Jika stok tidak mencukupi, stok dan seluruh flag restorasi tidak diubah.
+    """
+    was_restored = (
+        any(bool(req.stock_restored) for req in cancel_requests)
+        or bool(payment is not None and payment.stock_restored_by_gateway)
+    )
+    if not was_restored:
+        return (True, False)
+
+    product_quantities = {}
+    for item in order.items:
+        qty = item.quantity or 0
+        if qty > 0:
+            product_quantities[item.product_id] = (
+                product_quantities.get(item.product_id, 0) + qty
+            )
+
+    if product_quantities:
+        products = (
+            Product.query
+            .filter(Product.id.in_(list(product_quantities.keys())))
+            .order_by(Product.id.asc())
+            .with_for_update()
+            .all()
+        )
+        product_map = {product.id: product for product in products}
+
+        for product_id, qty in product_quantities.items():
+            product = product_map.get(product_id)
+            if product is None or (product.stock or 0) < qty:
+                return (False, True)
+
+        for product_id, qty in product_quantities.items():
+            product_map[product_id].stock -= qty
+
+    for req in cancel_requests:
+        req.stock_restored = False
+    if payment is not None:
+        payment.stock_restored_by_gateway = False
+
+    return (True, True)

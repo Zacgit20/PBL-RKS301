@@ -260,6 +260,7 @@ def _restore_stock_once_from_gateway(order, payment):
         products = (
             Product.query
             .filter(Product.id.in_(list(product_quantities.keys())))
+            .order_by(Product.id.asc())
             .with_for_update()
             .all()
         )
@@ -271,6 +272,50 @@ def _restore_stock_once_from_gateway(order, payment):
 
     payment.stock_restored_by_gateway = True
     return True
+
+
+def _midtrans_status_rank(transaction_status, fraud_status=None):
+    """Peringkat monotonik status Midtrans untuk mencegah downgrade notifikasi terlambat."""
+    tx_status = (transaction_status or "").strip().lower()
+    fraud = (fraud_status or "").strip().lower()
+
+    if tx_status == "settlement":
+        return 40
+    if tx_status == "capture":
+        if fraud in ("", "accept"):
+            return 30
+        if fraud == "challenge":
+            return 20
+        return 0
+    if tx_status == "pending":
+        return 10
+    return 0
+
+
+def _existing_payment_rank(payment):
+    """Hitung peringkat status pembayaran saat ini berdasarkan status internal dan Midtrans."""
+    if payment.status in ("Disetujui", "Perlu Rekonsiliasi"):
+        existing_tx_status = (payment.midtrans_transaction_status or "").strip().lower()
+        if existing_tx_status == "settlement":
+            return 40
+        return 30
+    if payment.status == "Menunggu Approval":
+        return 20
+    if payment.status == "Menunggu Pembayaran":
+        return 10
+    return 0
+
+
+def _apply_midtrans_metadata(payment, tx_id, tx_status, payment_type, fraud_status, now):
+    """Perbarui metadata transaksi Midtrans tanpa menghapus ID transaksi yang sudah ada."""
+    if tx_id:
+        payment.midtrans_transaction_id = tx_id
+    payment.midtrans_transaction_status = tx_status
+    if payment_type:
+        payment.midtrans_payment_type = payment_type
+    if fraud_status is not None:
+        payment.midtrans_fraud_status = fraud_status
+    payment.midtrans_notified_at = now
 
 
 def apply_midtrans_notification(payload, server_key):
@@ -358,8 +403,75 @@ def apply_midtrans_notification(payload, server_key):
             .first()
         )
 
-        # 1. Pesanan yang sudah dibatalkan tidak boleh aktif kembali akibat webhook terlambat.
+        is_verified = payment.status in ("Disetujui", "Perlu Rekonsiliasi")
+        existing_rank = _existing_payment_rank(payment)
+        incoming_rank = _midtrans_status_rank(tx_status, fraud_status)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        # 1. Metadata transaksi yang sudah terverifikasi tidak boleh ditimpa ID transaksi berbeda.
+        if (
+            is_verified
+            and payment.midtrans_transaction_id
+            and tx_id
+            and tx_id != payment.midtrans_transaction_id
+        ):
+            db.session.rollback()
+            logging.warning(
+                "MIDTRANS WEBHOOK TRANSACTION ID MISMATCH: order_id=%s, existing_tx_id=%s, incoming_tx_id=%s",
+                order_id,
+                payment.midtrans_transaction_id,
+                tx_id,
+            )
+            return (
+                400,
+                "ID transaksi Midtrans tidak sesuai dengan transaksi yang telah terverifikasi.",
+            )
+
+        # 2. Transaksi yang sudah Disetujui / Perlu Rekonsiliasi bersikap monotonik dan idempoten:
+        #    capture -> settlement diizinkan; settlement -> capture/pending/gagal diblokir; duplikat diabaikan.
+        if is_verified:
+            if incoming_rank > existing_rank:
+                _apply_midtrans_metadata(
+                    payment, tx_id, tx_status, payment_type, fraud_status, now
+                )
+                db.session.commit()
+                logging.info(
+                    "MIDTRANS WEBHOOK UPGRADED TO SETTLEMENT: order_id=%s, payment_status=%s",
+                    order_id,
+                    payment.status,
+                )
+                return (200, "Status transaksi Midtrans diperbarui menjadi settlement.")
+
+            db.session.rollback()
+            logging.info(
+                "MIDTRANS WEBHOOK IDEMPOTENT/NON-DOWNGRADE: order_id=%s, payment_status=%s, existing_tx_status=%s, incoming_tx_status=%s",
+                order_id,
+                payment.status,
+                payment.midtrans_transaction_status,
+                tx_status,
+            )
+            return (200, "Pembayaran sudah diverifikasi sebelumnya.")
+
+        # 3. Pesanan yang sudah Dibatalkan tidak boleh aktif kembali akibat webhook terlambat.
+        #    Jika pembayaran berhasil (settlement/capture accept), tandai Perlu Rekonsiliasi dan simpan metadata.
         if order.status == "Dibatalkan":
+            if outcome == "approved":
+                _apply_midtrans_metadata(
+                    payment, tx_id, tx_status, payment_type, fraud_status, now
+                )
+                payment.status = "Perlu Rekonsiliasi"
+                db.session.commit()
+                logging.warning(
+                    "MIDTRANS WEBHOOK RECONCILIATION REQUIRED: order_id=%s, tx_status=%s, tx_id=%s",
+                    order_id,
+                    tx_status,
+                    tx_id or "-",
+                )
+                return (
+                    200,
+                    "Pembayaran berhasil setelah pesanan dibatalkan; status pembayaran ditandai Perlu Rekonsiliasi.",
+                )
+
             db.session.rollback()
             logging.warning(
                 "MIDTRANS WEBHOOK IGNORED FOR CANCELLED ORDER: order_id=%s, tx_status=%s",
@@ -368,27 +480,29 @@ def apply_midtrans_notification(payload, server_key):
             )
             return (200, "Pesanan sudah dibatalkan; status tidak diubah.")
 
-        # 2. Pembayaran yang sudah final/disetujui tidak boleh turun status akibat notifikasi terlambat/duplikat.
+        # 4. Cegah regresi status pada pesanan belum disetujui (mis. Menunggu Approval -> pending,
+        #    atau Ditolak/Dibatalkan saat pending_cancel -> pending/challenge).
         if (
-            order.status in ("Diproses", "Dikirim", "Selesai")
-            and payment.status == "Disetujui"
+            outcome in ("pending", "challenge")
+            and payment.status in ("Ditolak", "Dibatalkan")
+        ) or (
+            outcome == "pending"
+            and payment.status == "Menunggu Approval"
         ):
             db.session.rollback()
             logging.info(
-                "MIDTRANS WEBHOOK IDEMPOTENT APPROVED: order_id=%s, tx_status=%s",
+                "MIDTRANS WEBHOOK IGNORED STALE REGRESSION: order_id=%s, payment_status=%s, incoming_tx_status=%s",
                 order_id,
+                payment.status,
                 tx_status,
             )
-            return (200, "Pembayaran sudah diverifikasi sebelumnya.")
+            return (200, "Notifikasi lama diabaikan; status pembayaran tidak diturunkan.")
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        payment.midtrans_transaction_id = tx_id
-        payment.midtrans_transaction_status = tx_status
-        payment.midtrans_payment_type = payment_type
-        payment.midtrans_fraud_status = fraud_status
-        payment.midtrans_notified_at = now
+        _apply_midtrans_metadata(
+            payment, tx_id, tx_status, payment_type, fraud_status, now
+        )
 
-        # 3. Jika sedang ada permintaan pembatalan pending Admin, perbarui status Payment
+        # 5. Jika sedang ada permintaan pembatalan pending Admin, perbarui status Payment
         #    tetapi tahan Order.status dan jangan mengembalikan stok ganda sebelum Admin memutuskan.
         if pending_cancel is not None:
             payment.status = target_payment_status

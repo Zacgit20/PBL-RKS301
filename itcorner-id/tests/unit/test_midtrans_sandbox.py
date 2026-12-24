@@ -437,7 +437,7 @@ def test_cancelled_order_not_reactivated_and_manual_guards(midtrans_app):
     )
     assert cancel_resp.status_code == 200
 
-    # Late Midtrans settlement arrives -> MUST NOT reactivate cancelled order
+    # Late Midtrans settlement arrives -> MUST NOT reactivate cancelled order, marks Perlu Rekonsiliasi
     late_resp = client.post(
         "/payments/midtrans/notification",
         json={
@@ -445,6 +445,7 @@ def test_cancelled_order_not_reactivated_and_manual_guards(midtrans_app):
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
+            "transaction_id": "tx-mid-canc-late",
             "signature_key": _make_signature("ORD-MID-CANC", "200", gross_str),
         },
     )
@@ -454,7 +455,9 @@ def test_cancelled_order_not_reactivated_and_manual_guards(midtrans_app):
         order = db.session.get(Order, "ORD-MID-CANC")
         payment = Payment.query.filter_by(order_id="ORD-MID-CANC").first()
         assert order.status == "Dibatalkan"
-        assert payment.status == "Dibatalkan"
+        assert payment.status == "Perlu Rekonsiliasi"
+        assert payment.midtrans_transaction_status == "settlement"
+        assert payment.midtrans_transaction_id == "tx-mid-canc-late"
         assert Product.query.first().stock == 10
 
     # Other customer cannot create snap token for customer A's order
@@ -710,3 +713,572 @@ def test_midtrans_webhook_pending_cancellation_holds_order_status_and_stock(midt
         assert order.status == "Menunggu Pembayaran"
         assert payment.status == "Disetujui"
         assert prod.stock == 8
+
+
+def test_f01_late_capture_and_settlement_on_cancelled_order_mark_reconciliation_without_reactivating(
+    midtrans_app,
+):
+    from datetime import date, datetime, timezone
+    from app.routes.admin import _get_approved_report_data
+
+    user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-RECON", qty=2)
+    gross_str = f"{int(total)}.00"
+    client = midtrans_app.test_client()
+    _login(client, user_id)
+
+    # Customer membatalkan pesanan dalam 15 menit -> Order Dibatalkan, stok kembali ke 10
+    assert (
+        client.post(
+            "/orders/ORD-F01-RECON/cancel",
+            data={"reason_category": "Berubah pikiran", "reason_detail": ""},
+            follow_redirects=True,
+        ).status_code
+        == 200
+    )
+
+    # 1. Webhook capture(accept) datang terlambat -> Payment Perlu Rekonsiliasi, Order tetap Dibatalkan
+    cap_resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-F01-RECON",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "capture",
+            "fraud_status": "accept",
+            "transaction_id": "tx-f01-recon-1",
+            "payment_type": "credit_card",
+            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
+        },
+    )
+    assert cap_resp.status_code == 200
+
+    with midtrans_app.app_context():
+        order = db.session.get(Order, "ORD-F01-RECON")
+        payment = Payment.query.filter_by(order_id="ORD-F01-RECON").first()
+        assert order.status == "Dibatalkan"
+        assert payment.status == "Perlu Rekonsiliasi"
+        assert payment.midtrans_transaction_status == "capture"
+        assert payment.midtrans_transaction_id == "tx-f01-recon-1"
+        assert payment.midtrans_payment_type == "credit_card"
+        assert payment.midtrans_fraud_status == "accept"
+        assert payment.midtrans_notified_at is not None
+        assert Product.query.first().stock == 10
+
+    # 2. Webhook settlement menyusul untuk tx yang sama -> metadata naik ke settlement, status tetap Perlu Rekonsiliasi
+    settle_resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-F01-RECON",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "transaction_id": "tx-f01-recon-1",
+            "payment_type": "credit_card",
+            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
+        },
+    )
+    assert settle_resp.status_code == 200
+
+    # 3. Duplikat settlement tidak memproses ulang stok atau mengaktifkan pesanan
+    dup_resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-F01-RECON",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "transaction_id": "tx-f01-recon-1",
+            "payment_type": "credit_card",
+            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
+        },
+    )
+    assert dup_resp.status_code == 200
+
+    with midtrans_app.app_context():
+        order = db.session.get(Order, "ORD-F01-RECON")
+        payment = Payment.query.filter_by(order_id="ORD-F01-RECON").first()
+        assert order.status == "Dibatalkan"
+        assert payment.status == "Perlu Rekonsiliasi"
+        assert payment.midtrans_transaction_status == "settlement"
+        assert Product.query.first().stock == 10
+
+        today = datetime.now(timezone.utc).date()
+        report_payments, report_revenue = _get_approved_report_data(today, today)
+        assert all(p.id != payment.id for p in report_payments)
+        assert report_revenue == Decimal("0")
+
+
+def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midtrans_app):
+    _, total = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-MONO", qty=2)
+    gross_str = f"{int(total)}.00"
+    client = midtrans_app.test_client()
+
+    def _send(tx_status, tx_id="tx-f01-mono-1", fraud_status=None, status_code="200"):
+        payload = {
+            "order_id": "ORD-F01-MONO",
+            "status_code": status_code,
+            "gross_amount": gross_str,
+            "transaction_status": tx_status,
+            "transaction_id": tx_id,
+            "payment_type": "credit_card",
+            "signature_key": _make_signature("ORD-F01-MONO", status_code, gross_str),
+        }
+        if fraud_status is not None:
+            payload["fraud_status"] = fraud_status
+        return client.post("/payments/midtrans/notification", json=payload)
+
+    # capture(accept) -> Disetujui / Diproses
+    assert _send("capture", fraud_status="accept").status_code == 200
+    with midtrans_app.app_context():
+        p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
+        assert p.status == "Disetujui"
+        assert p.midtrans_transaction_status == "capture"
+        assert db.session.get(Order, "ORD-F01-MONO").status == "Diproses"
+
+    # capture -> settlement diperbolehkan secara monotonik
+    assert _send("settlement").status_code == 200
+    with midtrans_app.app_context():
+        p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
+        assert p.status == "Disetujui"
+        assert p.midtrans_transaction_status == "settlement"
+        assert Product.query.first().stock == 8
+
+    # settlement -> capture / pending / challenge / deny / expire / cancel TIDAK boleh menurunkan status
+    for old_status, fraud, code in (
+        ("capture", "accept", "200"),
+        ("capture", "challenge", "200"),
+        ("pending", None, "201"),
+        ("deny", "deny", "202"),
+        ("failure", None, "200"),
+        ("expire", None, "202"),
+        ("cancel", None, "200"),
+    ):
+        assert _send(old_status, fraud_status=fraud, status_code=code).status_code == 200
+
+    with midtrans_app.app_context():
+        p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
+        assert p.status == "Disetujui"
+        assert p.midtrans_transaction_status == "settlement"
+        assert p.midtrans_transaction_id == "tx-f01-mono-1"
+        assert db.session.get(Order, "ORD-F01-MONO").status == "Diproses"
+        assert Product.query.first().stock == 8
+
+    # Transaksi dengan transaction_id berbeda tidak boleh menimpa metadata terverifikasi
+    mismatch_resp = _send("settlement", tx_id="tx-f01-foreign-999")
+    assert mismatch_resp.status_code == 400
+    with midtrans_app.app_context():
+        p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
+        assert p.midtrans_transaction_id == "tx-f01-mono-1"
+        assert p.midtrans_transaction_status == "settlement"
+
+
+def test_f01_pending_cancel_admin_reject_and_approve_sync_with_stock_flag_consistency(
+    midtrans_app,
+):
+    client = midtrans_app.test_client()
+    with midtrans_app.app_context():
+        admin_id = User.query.filter_by(email="admin.mid@example.com").first().id
+
+    # A. pending_cancel + settlement -> Admin reject -> Order sinkron menjadi Diproses
+    user_id, total_a = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-REJ-SYNC", qty=2)
+    with midtrans_app.app_context():
+        req_a = OrderCancellationRequest(
+            order_id="ORD-F01-REJ-SYNC",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=False,
+        )
+        db.session.add(req_a)
+        db.session.commit()
+        req_a_id = req_a.id
+
+    gross_a = f"{int(total_a)}.00"
+    assert (
+        client.post(
+            "/payments/midtrans/notification",
+            json={
+                "order_id": "ORD-F01-REJ-SYNC",
+                "status_code": "200",
+                "gross_amount": gross_a,
+                "transaction_status": "settlement",
+                "transaction_id": "tx-f01-rej-sync",
+                "signature_key": _make_signature("ORD-F01-REJ-SYNC", "200", gross_a),
+            },
+        ).status_code
+        == 200
+    )
+
+    _login(client, admin_id, role="Admin")
+    assert (
+        client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(req_a_id),
+                "action": "reject",
+                "reason": "Pembayaran sudah settlement",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-REJ-SYNC").status == "Diproses"
+        assert Payment.query.filter_by(order_id="ORD-F01-REJ-SYNC").first().status == "Disetujui"
+        assert db.session.get(OrderCancellationRequest, req_a_id).status == "Ditolak"
+        assert Product.query.first().stock == 8
+
+    # B. pending_cancel + settlement -> Admin approve -> Order Dibatalkan, Payment Perlu Rekonsiliasi, stok kembali
+    _, total_b = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-APP-RECON", qty=2)
+    with midtrans_app.app_context():
+        req_b = OrderCancellationRequest(
+            order_id="ORD-F01-APP-RECON",
+            user_id=user_id,
+            reason_category="Salah memilih produk",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=False,
+        )
+        db.session.add(req_b)
+        db.session.commit()
+        req_b_id = req_b.id
+
+    gross_b = f"{int(total_b)}.00"
+    assert (
+        client.post(
+            "/payments/midtrans/notification",
+            json={
+                "order_id": "ORD-F01-APP-RECON",
+                "status_code": "200",
+                "gross_amount": gross_b,
+                "transaction_status": "settlement",
+                "transaction_id": "tx-f01-app-recon",
+                "signature_key": _make_signature("ORD-F01-APP-RECON", "200", gross_b),
+            },
+        ).status_code
+        == 200
+    )
+
+    assert (
+        client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(req_b_id),
+                "action": "approve",
+                "reason": "Disetujui untuk rekonsiliasi refund",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-APP-RECON").status == "Dibatalkan"
+        p_b = Payment.query.filter_by(order_id="ORD-F01-APP-RECON").first()
+        assert p_b.status == "Perlu Rekonsiliasi"
+        assert db.session.get(OrderCancellationRequest, req_b_id).stock_restored is True
+        assert Product.query.first().stock == 8  # ORD-F01-REJ-SYNC (-2) + ORD-F01-APP-RECON (-2 +2)
+
+    # C. Reject saat stok pernah dikembalikan (multiple OrderCancellationRequest + gateway flag) -> re-reserve & reset ALL flags
+    _, total_c = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-RESV-OK", qty=2)
+    with midtrans_app.app_context():
+        prod = Product.query.first()
+        prod.stock += 2  # simulasikan stok sudah pernah dikembalikan (+2 -> 8)
+        p_c = Payment.query.filter_by(order_id="ORD-F01-RESV-OK").first()
+        p_c.status = "Disetujui"
+        p_c.midtrans_transaction_status = "settlement"
+        p_c.midtrans_transaction_id = "tx-f01-resv-ok"
+        p_c.stock_restored_by_gateway = True
+        hist_req = OrderCancellationRequest(
+            order_id="ORD-F01-RESV-OK",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Ditolak",
+            stock_restored=True,
+        )
+        curr_req = OrderCancellationRequest(
+            order_id="ORD-F01-RESV-OK",
+            user_id=user_id,
+            reason_category="Lainnya",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=True,
+        )
+        db.session.add_all([hist_req, curr_req])
+        db.session.commit()
+        hist_id, curr_id = hist_req.id, curr_req.id
+
+    assert (
+        client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(curr_id),
+                "action": "reject",
+                "reason": "Stok mencukupi dan pembayaran sah",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-RESV-OK").status == "Diproses"
+        p_c = Payment.query.filter_by(order_id="ORD-F01-RESV-OK").first()
+        assert p_c.stock_restored_by_gateway is False
+        assert db.session.get(OrderCancellationRequest, hist_id).stock_restored is False
+        assert db.session.get(OrderCancellationRequest, curr_id).stock_restored is False
+        assert Product.query.first().stock == 6
+
+        # Pembatalan lanjutan tetap dapat mengembalikan stok tepat 1x (6 -> 8)
+        from app.utils.cancellations import restore_order_stock_once
+
+        later_req = OrderCancellationRequest(
+            order_id="ORD-F01-RESV-OK",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Diproses",
+            status="Disetujui",
+            stock_restored=False,
+        )
+        db.session.add(later_req)
+        order_c = db.session.get(Order, "ORD-F01-RESV-OK")
+        assert restore_order_stock_once(order_c, later_req) is True
+        db.session.commit()
+        assert Product.query.first().stock == 8
+        assert later_req.stock_restored is True
+
+    # D. Reject saat stok pernah dikembalikan tetapi stok habis -> tidak memotong stok, Dibatalkan + Perlu Rekonsiliasi
+    _, _ = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-NOSTOCK", qty=3)
+    with midtrans_app.app_context():
+        prod = Product.query.first()
+        prod.stock = 1  # Kurang dari qty=3
+        p_d = Payment.query.filter_by(order_id="ORD-F01-NOSTOCK").first()
+        p_d.status = "Disetujui"
+        p_d.midtrans_transaction_status = "settlement"
+        p_d.midtrans_transaction_id = "tx-f01-nostock"
+        p_d.stock_restored_by_gateway = True
+        req_d = OrderCancellationRequest(
+            order_id="ORD-F01-NOSTOCK",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=False,
+        )
+        db.session.add(req_d)
+        db.session.commit()
+        req_d_id = req_d.id
+
+    assert (
+        client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(req_d_id),
+                "action": "reject",
+                "reason": "Coba aktifkan kembali",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-NOSTOCK").status == "Dibatalkan"
+        p_d = Payment.query.filter_by(order_id="ORD-F01-NOSTOCK").first()
+        assert p_d.status == "Perlu Rekonsiliasi"
+        assert p_d.stock_restored_by_gateway is True
+        assert Product.query.first().stock == 1
+
+    # E. pending_cancel + Midtrans expire -> Admin reject -> Order disinkronkan Dibatalkan & stok kembali 1x
+    with midtrans_app.app_context():
+        Product.query.first().stock = 5
+        db.session.commit()
+    _, total_e = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-EXP-REJ", qty=2)
+    with midtrans_app.app_context():
+        req_e = OrderCancellationRequest(
+            order_id="ORD-F01-EXP-REJ",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=False,
+        )
+        db.session.add(req_e)
+        db.session.commit()
+        req_e_id = req_e.id
+
+    gross_e = f"{int(total_e)}.00"
+    assert (
+        client.post(
+            "/payments/midtrans/notification",
+            json={
+                "order_id": "ORD-F01-EXP-REJ",
+                "status_code": "202",
+                "gross_amount": gross_e,
+                "transaction_status": "expire",
+                "transaction_id": "tx-f01-exp-rej",
+                "signature_key": _make_signature("ORD-F01-EXP-REJ", "202", gross_e),
+            },
+        ).status_code
+        == 200
+    )
+
+    assert (
+        client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(req_e_id),
+                "action": "reject",
+                "reason": "Pembayaran sudah kedaluwarsa",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-EXP-REJ").status == "Dibatalkan"
+        p_e = Payment.query.filter_by(order_id="ORD-F01-EXP-REJ").first()
+        assert p_e.status == "Dibatalkan"
+        assert p_e.stock_restored_by_gateway is True
+        assert Product.query.first().stock == 5
+
+
+def test_f01_admin_backend_and_ui_guards_for_reconciliation(midtrans_app):
+    client = midtrans_app.test_client()
+    user_id, _ = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-UI", qty=1)
+
+    with midtrans_app.app_context():
+        admin_id = User.query.filter_by(email="admin.mid@example.com").first().id
+        order = db.session.get(Order, "ORD-F01-UI")
+        order.status = "Dibatalkan"
+        payment = Payment.query.filter_by(order_id="ORD-F01-UI").first()
+        payment.status = "Perlu Rekonsiliasi"
+        payment.midtrans_transaction_status = "settlement"
+        payment.midtrans_transaction_id = "tx-f01-ui-recon"
+        payment.midtrans_payment_type = "qris"
+        cancel_req = OrderCancellationRequest(
+            order_id="ORD-F01-UI",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Disetujui",
+            stock_restored=True,
+        )
+        db.session.add(cancel_req)
+        db.session.commit()
+        payment_id = payment.id
+
+    _login(client, admin_id, role="Admin")
+
+    # Backend guard harus menolak approve & reject manual pada Perlu Rekonsiliasi
+    for act in ("approve", "reject"):
+        resp = client.post(
+            "/admin/payments/action",
+            data={
+                "payment_id": payment_id,
+                "action": act,
+                "reason": "Tidak boleh mengubah status rekonsiliasi",
+            },
+            follow_redirects=True,
+        )
+        assert resp.status_code == 200
+        assert "perlu rekonsiliasi" in resp.get_data(as_text=True).lower()
+
+    with midtrans_app.app_context():
+        assert Payment.query.filter_by(id=payment_id).first().status == "Perlu Rekonsiliasi"
+        assert db.session.get(Order, "ORD-F01-UI").status == "Dibatalkan"
+
+    # Halaman admin payments & cancellations menampilkan status dan metadata Midtrans
+    pay_page = client.get(f"/admin/payments?status=Perlu+Rekonsiliasi&inv={payment_id}")
+    assert pay_page.status_code == 200
+    pay_html = pay_page.get_data(as_text=True)
+    assert "Perlu Rekonsiliasi" in pay_html
+    assert "tx-f01-ui-recon" in pay_html
+    assert "qris" in pay_html
+    assert 'name="action" value="approve"' not in pay_html
+
+    cancel_page = client.get("/admin/cancellations")
+    assert cancel_page.status_code == 200
+    cancel_html = cancel_page.get_data(as_text=True)
+    assert "Perlu Rekonsiliasi" in cancel_html
+    assert "tx-f01-ui-recon" in cancel_html
+
+
+def test_f01_db_failure_rolls_back_webhook_and_cancellation_atomically(midtrans_app):
+    user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-RBK", qty=2)
+    with midtrans_app.app_context():
+        order = db.session.get(Order, "ORD-F01-RBK")
+        order.status = "Dibatalkan"
+        payment = Payment.query.filter_by(order_id="ORD-F01-RBK").first()
+        payment.status = "Dibatalkan"
+        db.session.commit()
+
+    client = midtrans_app.test_client()
+    gross_str = f"{int(total)}.00"
+    with patch("app.utils.midtrans_service.db.session.commit", side_effect=RuntimeError("db down")):
+        resp = client.post(
+            "/payments/midtrans/notification",
+            json={
+                "order_id": "ORD-F01-RBK",
+                "status_code": "200",
+                "gross_amount": gross_str,
+                "transaction_status": "settlement",
+                "transaction_id": "tx-f01-rollback",
+                "signature_key": _make_signature("ORD-F01-RBK", "200", gross_str),
+            },
+        )
+    assert resp.status_code == 500
+
+    with midtrans_app.app_context():
+        payment = Payment.query.filter_by(order_id="ORD-F01-RBK").first()
+        assert payment.status == "Dibatalkan"
+        assert payment.midtrans_transaction_id is None
+        assert db.session.get(Order, "ORD-F01-RBK").status == "Dibatalkan"
+        assert Product.query.first().stock == 8
+
+    # Kegagalan DB pada process_cancellation_action harus melakukan rollback utuh
+    with midtrans_app.app_context():
+        admin_id = User.query.filter_by(email="admin.mid@example.com").first().id
+        ord_2 = Order.query.filter_by(id="ORD-F01-RBK").first()
+        ord_2.status = "Menunggu Pembayaran"
+        pay_2 = Payment.query.filter_by(order_id="ORD-F01-RBK").first()
+        pay_2.status = "Disetujui"
+        pay_2.stock_restored_by_gateway = True
+        cancel_2 = OrderCancellationRequest(
+            order_id="ORD-F01-RBK",
+            user_id=user_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Menunggu Pembayaran",
+            status="Menunggu Persetujuan",
+            stock_restored=True,
+        )
+        db.session.add(cancel_2)
+        db.session.commit()
+        cancel_2_id = cancel_2.id
+
+    _login(client, admin_id, role="Admin")
+    with patch("app.routes.admin.db.session.commit", side_effect=RuntimeError("db down on admin action")):
+        admin_resp = client.post(
+            "/admin/cancellations/action",
+            data={
+                "cancellation_id": str(cancel_2_id),
+                "action": "reject",
+                "reason": "Rollback uji admin",
+            },
+            follow_redirects=False,
+        )
+    assert admin_resp.status_code == 302
+
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-F01-RBK").status == "Menunggu Pembayaran"
+        p_after = Payment.query.filter_by(order_id="ORD-F01-RBK").first()
+        assert p_after.status == "Disetujui"
+        assert p_after.stock_restored_by_gateway is True
+        c_after = db.session.get(OrderCancellationRequest, cancel_2_id)
+        assert c_after.status == "Menunggu Persetujuan"
+        assert c_after.stock_restored is True
+        assert Product.query.first().stock == 8
