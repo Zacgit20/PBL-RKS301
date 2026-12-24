@@ -110,7 +110,7 @@
         </div>
         {% endif %}
 
-        {% if order.status == 'Menunggu Pembayaran' and payment.status == 'Ditolak' %}
+        {% if payment.status == 'Ditolak' and order.status in ('Menunggu Pembayaran', 'Dibatalkan') %}
             <div class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 space-y-1.5">
                 <p class="font-semibold">Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa.</p>
                 <p>Silakan <a href="{{ url_for('main.home') }}" class="underline font-semibold hover:text-rose-900">buat pesanan baru</a> untuk melanjutkan pembelian.</p>

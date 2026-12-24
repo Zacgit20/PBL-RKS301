@@ -245,6 +245,7 @@ def detail(product_id):
             .filter(
                 OrderItem.product_id == product.id,
                 Order.user_id == review_user.id,
+                Order.status != 'Dibatalkan',
                 Payment.user_id == review_user.id,
                 Payment.status == 'Disetujui'
             )
@@ -314,6 +315,7 @@ def submit_product_review(product_id, order_item_id):
             OrderItem.id == order_item_id,
             OrderItem.product_id == product_id,
             Order.user_id == user.id,
+            Order.status != 'Dibatalkan',
             Payment.user_id == user.id,
             Payment.status == 'Disetujui'
         )
@@ -1180,12 +1182,16 @@ def upload_payment_proof(order_id):
         flash("Akun tidak valid atau tidak aktif.", "warning")
         return redirect(url_for('auth.login'))
 
-    order = Order.query.filter_by(
-        id=order_id,
-        user_id=user.id
-    ).first_or_404()
+    # Kunci berurutan: Order -> Payment -> OrderCancellationRequest
+    order = (
+        Order.query
+        .filter_by(id=order_id, user_id=user.id)
+        .with_for_update()
+        .first_or_404()
+    )
 
     if order.status != 'Menunggu Pembayaran':
+        db.session.rollback()
         flash(
             "Bukti pembayaran hanya dapat diunggah untuk pesanan berstatus Menunggu Pembayaran.",
             "warning"
@@ -1200,17 +1206,35 @@ def upload_payment_proof(order_id):
     )
 
     if payment is None:
+        db.session.rollback()
         flash("Data pembayaran tidak ditemukan.", "danger")
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
     if payment.method == MIDTRANS_PAYMENT_METHOD:
+        db.session.rollback()
         flash(
             "Pesanan dengan metode Midtrans Snap tidak menggunakan unggah bukti transfer manual.",
             "warning"
         )
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
+    pending_cancel = (
+        OrderCancellationRequest.query
+        .filter_by(order_id=order.id, status='Menunggu Persetujuan')
+        .with_for_update()
+        .first()
+    )
+    if pending_cancel is not None:
+        db.session.rollback()
+        flash(
+            "Bukti pembayaran tidak dapat diunggah karena pesanan memiliki "
+            "permintaan pembatalan yang menunggu persetujuan Admin.",
+            "warning"
+        )
+        return redirect(url_for('customer.order_detail', order_id=order.id))
+
     if payment.status not in ('Menunggu Pembayaran', 'Ditolak'):
+        db.session.rollback()
         flash(
             "Bukti pembayaran tidak dapat diganti pada status saat ini.",
             "warning"
@@ -2068,13 +2092,13 @@ def create_midtrans_snap_token(order_id):
     if payment is None or payment.method != MIDTRANS_PAYMENT_METHOD:
         return jsonify({"error": "Pesanan ini tidak menggunakan metode Midtrans Snap."}), 400
 
-    if order.status != 'Menunggu Pembayaran':
-        return jsonify({"error": "Status pesanan tidak memungkinkan pembayaran ulang."}), 400
-
     if payment.status == 'Ditolak':
         return jsonify({
             "error": "Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa. Silakan buat pesanan baru."
         }), 400
+
+    if order.status != 'Menunggu Pembayaran':
+        return jsonify({"error": "Status pesanan tidak memungkinkan pembayaran ulang."}), 400
 
     if payment.status != 'Menunggu Pembayaran':
         return jsonify({"error": "Status pembayaran tidak memungkinkan pembayaran ulang."}), 400

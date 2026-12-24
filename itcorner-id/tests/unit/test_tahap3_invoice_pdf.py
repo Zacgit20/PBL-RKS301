@@ -258,3 +258,47 @@ def test_download_invoice_nonexistent_order_returns_404(invoice_app):
 
     resp = client.get("/orders/ORD-DOES-NOT-EXIST/invoice")
     assert resp.status_code == 404
+
+
+def test_download_invoice_escapes_xml_chars_in_recipient_and_address(invoice_app):
+    client = invoice_app.test_client()
+    with invoice_app.app_context():
+        user = User.query.filter_by(email="laila@example.com").first()
+        user_id = user.id
+        order = db.session.get(Order, "ORD-INV-1001")
+        order.recipient_name = "PT. Maju & Jaya <Admin>"
+        order.recipient_phone = "0812<34>&56"
+        order.shipping_address = "Jl. Test & Co <Lt. 2>"
+        order.district = "Batam & Kota"
+        order.city = "Kota <Batam>"
+        order.province = "Kepri & Sekitar"
+        order.postal_code = "294<1>"
+        db.session.commit()
+
+    with client.session_transaction() as sess:
+        sess["user_id"] = user_id
+        sess["role"] = "Pelanggan"
+
+    resp = client.get("/orders/ORD-INV-1001/invoice")
+    assert resp.status_code == 200
+    assert resp.data.startswith(b"%PDF")
+
+    import base64
+
+    decompressed_chunks = [_extract_pdf_text(resp.data)]
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", resp.data, re.S):
+        raw = match.group(1).strip()
+        if raw.endswith(b"~>"):
+            try:
+                decoded = zlib.decompress(base64.a85decode(raw[:-2], adobe=False))
+                decoded_str = decoded.decode("latin1", errors="ignore")
+                literals = re.findall(r"\(((?:\\.|[^()\\])*)\)", decoded_str)
+                joined_literals = "".join(literals).replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+                decompressed_chunks.append(joined_literals)
+                decompressed_chunks.append(decoded_str)
+            except Exception:
+                pass
+    joined_text = "\n".join(decompressed_chunks)
+    assert "PT. Maju & Jaya <Admin>" in joined_text
+    assert "0812<34>&56" in joined_text
+    assert "Jl. Test & Co <Lt. 2>" in joined_text

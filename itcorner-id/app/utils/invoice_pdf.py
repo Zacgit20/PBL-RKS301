@@ -157,9 +157,9 @@ def generate_order_invoice_pdf(order, user, payment):
         payment.status if payment and payment.status else "Belum tersedia"
     )
     shipping_text = (
-        f"{order.recipient_name} ({order.recipient_phone})<br/>"
-        f"{escape(order.shipping_address)}, {escape(order.district)}, "
-        f"{escape(order.city)}, {escape(order.province)} {escape(order.postal_code)}"
+        f"{escape(str(order.recipient_name or '-'))} ({escape(str(order.recipient_phone or '-'))})<br/>"
+        f"{escape(str(order.shipping_address or '-'))}, {escape(str(order.district or '-'))}, "
+        f"{escape(str(order.city or '-'))}, {escape(str(order.province or '-'))} {escape(str(order.postal_code or '-'))}"
     )
 
     info_rows = [
