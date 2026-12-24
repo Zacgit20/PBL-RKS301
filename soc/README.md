@@ -9,7 +9,7 @@ Direktori ini memuat seluruh artefak pemantauan keamanan, deteksi, notifikasi, d
 ```text
 soc/
 ├── wazuh/                                 # Aturan & integrasi Wazuh Manager (10.10.40.2)
-│   ├── local_rules.xml                    # 18 rule kustom (100101–100118) + helper (100120–100123)
+│   ├── local_rules.xml                    # 18 rule kustom (100101–100118), helper (100120–100123), & KM-7 FP tuning (100130–100132)
 │   ├── custom-telegram.py                 # Integrasi Telegram Bot API (HTML parse mode, extract_src_ip)
 │   ├── ossec_telegram_integration.conf    # Blok ossec.conf Telegram (Level >= 10)
 │   ├── custom-w2thive                     # Integrasi otomatis Wazuh -> TheHive 5 REST API (/api/v1/alert)
@@ -29,6 +29,6 @@ soc/
 
 ## Referensi Cepat
 
-- **Aturan Kustom Wazuh (`100101–100118`):** [`wazuh/local_rules.xml`](wazuh/local_rules.xml) (rule `100101` mengacu `if_sid 31333` dari `/var/log/bunkerweb/error.log`).
+- **Aturan Kustom Wazuh (`100101–100118` + helper `100120–100123` + KM-7 tuning `100130–100132`):** [`wazuh/local_rules.xml`](wazuh/local_rules.xml) (rule `100101` mengacu `if_sid 31333` dari `/var/log/bunkerweb/error.log`).
 - **Threat Matrix 12 Skenario:** [`docs/threat_matrix_soc.md`](docs/threat_matrix_soc.md).
 - **Runbook & Playbook IR TH-01..TH-12:** [`soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).

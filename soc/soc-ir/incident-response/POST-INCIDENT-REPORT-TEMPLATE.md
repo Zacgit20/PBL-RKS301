@@ -5,7 +5,8 @@
 
 Dokumen ini berisi:
 - **Bagian A:** Template kosong baku untuk pelaporan insiden **P1/P2** dan uji simulasi (*IR Drill*).
-- **Bagian B:** Contoh laporan terisi dari hasil **Simulasi / Drill End-to-End Case `#1` (14 Desember 2026)**.
+- **Bagian B:** Contoh laporan terisi dari hasil **Simulasi / Baseline Smoke Test Case `#1` (14 Desember 2026)**.
+- **Bagian C:** Rekap & Laporan **Live IR Drills Terverifikasi (Cases `#2`, `#3`, `#4` — 22–24 Desember 2026)**.
 
 ---
 
@@ -137,3 +138,68 @@ Pada 14 Desember 2026 pukul 16:10 WIB, sistem SOC melakukan simulasi serangan SQ
 ### 7. Lessons Learned & Tindak Lanjut
 1. **Validasi Perilaku Analyzer pada IP Privat:** `Abuse_Finder_3_0` gagal untuk IP privat `10.10.x.x` dan `VirusTotal` hanya relevan untuk IP/hash/domain publik; oleh karena itu untuk simulasi antar-VLAN lab, korelasi utama menggunakan **`MISP_2_1`**, sedangkan **`VirusTotal_GetReport_3_1`** / **`virustotal_public`** diuji menggunakan IoC publik (terverifikasi pada Event `#486` dengan hash MD5 EICAR `44d88612fea8a8f36de82e1278abb02f` menghasilkan 42 object / 67 attribute).
 2. **Standarisasi Case Template:** Menambahkan Case Templates bawaan di TheHive 5 ([THEHIVE-CASE-TEMPLATES.md](THEHIVE-CASE-TEMPLATES.md)) agar proses triage berikutnya otomatis memuat daftar *Tasks* per fase NIST.
+
+---
+
+## Bagian C — Rekap & Laporan Live IR Drills Terverifikasi (Cases `#2`, `#3`, `#4`)
+
+> **Catatan Status:** Seluruh metrik dan bukti di bawah merupakan **hasil aktual pengujian live end-to-end** di lab **ITCorner.id** menggunakan **TheHive 5.4.11-1 (`ITCorner-SOC`)**, **Cortex 3.1.1-1**, **MISP 3.0.0**, **Wazuh 4.9.2**, **BunkerWeb 1.6.20 WAF (OWASP CRS v4.30.0)**, **OPNsense `fw-internal`**, dan **VM 13 Honeypot Sensor (`itcorner_cowrie`)**.
+
+### Ringkasan Portofolio Cases TheHive 5 (`#1`–`#4`)
+
+| Case | Severity | Skenario | Template | Linked Alerts | Tasks | MTTD / MTTA / MTTR | Status Akhir |
+| :---: | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
+| **`#1`** | High | Baseline Smoke Test (`TH-01`, `test-soc-ir-001`) | *(Baseline)* | `0` | `0` | `< 1s` / `14m 9s` / `25m 58s` | `True Positive` (`Impact: No`) |
+| **`#2`** | High | **Drill 1 — Outsider Web Attack (`TH-01`/`TH-02`)** | `ITCorner-Web-Attack` | **`2`** | **`5/5`** | `< 1s` / `9m 58s` / `33m 43s` | `True Positive` (`Impact: No`) |
+| **`#3`** | High | **Drill 2 — Insider / Local Host `/admin` (`TH-07`)** | `ITCorner-Auth-BruteForce` | **`1`** | **`5/5`** | `< 1s` / `2m 29s` / `6m 15s` | `True Positive` (`Impact: No`) |
+| **`#4`** | **Critical** | **Drill 3 — VM 13 Cowrie Honeypot (`TH-11`)** | `ITCorner-Honeypot-Deception` | **`8`** | **`5/5`** | `< 1s` / `13m 8s` / `22m` | `True Positive` (`Impact: No`) |
+
+---
+
+### C.1 — Case `#2`: Outsider Web Attack — SQLi & XSS (`TH-01`/`TH-02`)
+
+| Parameter | Keterangan |
+| :--- | :--- |
+| **TheHive Case ID / Internal ID** | `#2` (`~41136160`), Template: `ITCorner-Web-Attack` (`[WEB-SEC]`) |
+| **Tanggal / Linked Alerts** | `2026-12-22 23:57` – `2026-12-23 00:41 WIB` · **2 Linked Alerts** (`~229528` SQLi `23:57:43` + `~237720` XSS `23:58:18`) |
+| **Wazuh / WAF Rule & MITRE** | `Rule 100101` (Level 10, `T1190`, `T1059.007`) · BunkerWeb OWASP CRS v4.30.0 `949110` (`ANOMALY_SCORE: 20`) |
+| **Target & Sumber** | `web-server` (`10.10.10.2`) ← `10.10.60.2` (Kali Linux VLAN 60) |
+| **Time Metrics** | Detection **`< 1s`** · Triage/Ack/Qualify **`9m 58s`** · Resolution **`33m 43s`** |
+| **Status & Tasks** | `True Positive` · `Impact: No` · **5/5 Tasks Completed** |
+
+- **Deteksi & Enrichment:** Kedua payload (`UNION SELECT username,password FROM users--` dan `<script>alert(1)</script>`) ditahan inline oleh BunkerWeb WAF dengan **`HTTP/2 403 Forbidden`** dan dikorelasikan ke dalam 1 Case (`#2`). Cortex `MISP_2_1` pada `10.10.60.2` cocok dengan **MISP Event `#486`** (`UUID e7c33b1f-af9b-4f7f-a00b-97a021ac6d3a`).
+- **Containment Terverifikasi:** IP penyerang `10.10.60.2` ditambahkan ke alias **`SOC_BLOCKED_IPS`** pada `fw-internal.itcorner.id` dengan Floating Rule **`SOC Containment - Block SOC_BLOCKED_IPS`** (`Quick` + `Log`). Uji ulang `curl -sk --max-time 5 https://10.10.10.2` dari Kali menghasilkan **timeout total**.
+- **Catatan Pasca-Drill:** Setelah bukti containment direkam, `10.10.60.2` dihapus kembali dari `SOC_BLOCKED_IPS` agar VM Kali dapat digunakan untuk Drill 3 (Honeypot).
+
+---
+
+### C.2 — Case `#3`: Insider / Local Host Unauthorized `/admin` (`TH-07`)
+
+| Parameter | Keterangan |
+| :--- | :--- |
+| **TheHive Case ID / Internal ID** | `#3` (`~41025600`), Template: `ITCorner-Auth-BruteForce` (`[AUTH-BF]`) |
+| **Tanggal / Alert ID** | `2026-12-23 23:02` – `23:11 WIB` · Alert `1798041768.25667869` (1 Linked Alert) |
+| **Wazuh Rule & MITRE** | `Rule 100104` (Level 10, `MITRE T1548` — 6× `GET /admin` `HTTP/2 403` dalam 60 detik) |
+| **Target & Sumber** | `web-server` (`10.10.10.2`, endpoint `/admin`) ← `10.10.10.2` (simulasi local insider via `curl/8.5.0`) |
+| **Time Metrics** | Detection **`< 1s`** · Triage/Ack/Qualify **`2m 29s`** · Resolution **`6m 15s`** |
+| **Status & Tasks** | `True Positive` · `Impact: No` · **5/5 Tasks Completed** |
+
+- **Deteksi & Enrichment:** Allowlist IP & RBAC `/admin` pada BunkerWeb/Nginx memblokir seluruh 6 percobaan dengan `HTTP 403`. Observables otomatis terisi `10.10.10.2` (`ip`) dan `/admin` (`uri_path`). Cortex `MISP_2_1` pada `10.10.10.2` mengembalikan **`0 events`** — mengonfirmasi sumber adalah host internal produksi DMZ, bukan aktor eksternal.
+- **Keputusan Containment (Anti Self-DoS):** IP produksi `10.10.10.2` **sengaja tidak dimasukkan ke `SOC_BLOCKED_IPS`** guna mencegah pemutusan layanan e-commerce. Tindakan diarahkan ke audit sesi lokal (`who`/`last`) dan verifikasi kontrol allowlist `/admin`.
+
+---
+
+### C.3 — Case `#4`: VM 13 Cowrie Honeypot Deception (`TH-11`)
+
+| Parameter | Keterangan |
+| :--- | :--- |
+| **TheHive Case ID / Internal ID** | `#4` (`~41328848`), Template: `ITCorner-Honeypot-Deception` (`[HONEYPOT]`) |
+| **Tanggal / Linked Alerts** | `2026-12-23 23:42` – `2026-12-24 00:18 WIB` · **8 Linked Alerts** (`2× 100111`, `1× 100112`, `5× 100113`) |
+| **Wazuh Rules & MITRE** | `100111` (Lvl 10, `T1110.001`), `100112` (Lvl 12, `T1078`), `100113` (Lvl 12, `T1059.004`) |
+| **Target & Sumber** | VM 13 `honeypot-sensor` (`10.10.10.3` — `itcorner_cowrie` decoy `itcorner-dmz-02`) ← `10.10.60.2` (Kali Linux) |
+| **Session ID / Kredensial Umpan** | Cowrie session `3fc3c893f382` (`root` / `admin123`) |
+| **Time Metrics** | Detection **`< 1s`** · Triage/Ack/Qualify **`13m 8s`** · Resolution **`22m`** |
+| **Status & Tasks** | `True Positive` · `Impact: No` · **5/5 Tasks Completed** |
+
+- **Deteksi & Korelasi Kill Chain:** Seluruh 8 alert terekam real-time dengan 2 observables per alert (`10.10.60.2` + `10.10.10.3`, terverifikasi hasil sinkronisasi `src_ip`/`src_host` pada `soc/wazuh/custom-w2thive`). Setelah 2 percobaan gagal (`100111`), penyerang masuk ke decoy shell (`100112`) dan menjalankan 5 perintah rekognisi (`whoami`, `id`, `uname -a`, `cat /etc/passwd | head -n 5`, `exit`) yang seluruhnya terdeteksi sebagai **`Rule 100113` (Critical Level 12)**.
+- **Enrichment & Anti-Pivoting:** Cortex `MISP_2_1` pada `10.10.60.2` kembali cocok dengan **MISP Event `#486`** (*repeat offender* pasca Case `#2`), sedangkan `10.10.10.3` menghasilkan `0 events`. Verifikasi kebijakan `HP04` & `DOCKER-USER` memastikan nol egress/pivoting ilegal dan nol DNS keluar dari `10.10.10.3`; aset produksi tetap terisolasi penuh.

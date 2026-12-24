@@ -220,4 +220,30 @@
     </mitre>
   </rule>
 
+  <!-- KM-7 False Positive Tuning: Windows Delivery Optimization P2P (TCP 7680) VLAN 50 -->
+  <rule id="100130" level="3">
+    <if_sid>87701</if_sid>
+    <srcip>10.10.50.0/27</srcip>
+    <protocol>tcp</protocol>
+    <dstport>7680</dstport>
+    <description>ITCorner SOC Tuning: Windows Delivery Optimization P2P (TCP 7680) blocked on VLAN 50 - benign noise (excluded from 87702).</description>
+    <group>firewall_block,false_positive_tuning,itcorner_soc,</group>
+  </rule>
+
+  <!-- KM-7 Tuning: Exclude apt-helper/package OS error on db-backup from Restic P1 alert (100110) -->
+  <rule id="100131" level="3">
+    <if_sid>100110</if_sid>
+    <program_name>^apt-helper$|^apt$|^dpkg$</program_name>
+    <description>ITCorner SOC Tuning: Non-Restic apt/package log on db-backup (excluded from Restic Critical 100110).</description>
+    <group>false_positive_tuning,itcorner_soc,</group>
+  </rule>
+
+  <!-- KM-7 Tuning: Exclude benign CUPS printer state file from Critical FIM (100107) -->
+  <rule id="100132" level="3">
+    <if_sid>100107</if_sid>
+    <field name="file">^/etc/cups/subscriptions\.conf$</field>
+    <description>ITCorner SOC Tuning: Routine CUPS printer subscription file update (excluded from Critical FIM 100107).</description>
+    <group>syscheck,false_positive_tuning,itcorner_soc,</group>
+  </rule>
+
 </group>
