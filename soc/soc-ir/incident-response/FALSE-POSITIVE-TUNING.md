@@ -58,11 +58,11 @@
 2. **Analisis Akar Masalah (Root Cause):**
    - Port `TCP 7680` digunakan oleh fitur bawaan Windows 10/11 **Delivery Optimization (`DoSvc` / P2P Update)**. Kebijakan *Least Privilege* `fw-internal` secara benar memblokir trafik ini, tetapi retry berulang dari Windows dibaca sebagai serangan firewall/brute-force oleh aturan bawaan `Rule 87702`.
 3. **Perubahan Tuning yang Diterapkan (`soc/wazuh/local_rules.xml`):**
-   - Menambahkan child rule sempit **`100130`** (Level 3, di bawah ambang integrasi Telegram/TheHive `level >= 10`) khusus kombinasi `srcip 10.10.50.0/27` + `tcp` + `dstport 7680`, sehingga tetap tersimpan untuk audit di Wazuh Dashboard namun dikeluarkan dari counter `Rule 87702`:
+   - Menambahkan child rule sempit **`100130`** khusus kombinasi `srcip 10.10.50.0/27` + `tcp` + `dstport 7680` agar dikeluarkan dari counter `Rule 87702`. Awalnya divalidasi pada `level="3"` (17–24 Des 2026) untuk merekam baseline audit di Wazuh Dashboard (`637.365 hits`), lalu diturunkan ke **`level="0"`** pada `2026-12-24` agar berhenti memenuhi Wazuh Dashboard/OpenSearch sambil tetap mengecualikan `TCP 7680` dari `Rule 87702`:
 
    ```xml
    <!-- KM-7 False Positive Tuning: Windows Delivery Optimization P2P (TCP 7680) VLAN 50 -->
-   <rule id="100130" level="3">
+   <rule id="100130" level="0">
      <if_sid>87701</if_sid>
      <srcip>10.10.50.0/27</srcip>
      <protocol>tcp</protocol>
