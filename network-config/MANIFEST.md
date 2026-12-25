@@ -13,7 +13,7 @@ Versi 1.1 (Revisi 4) - Desember 2026. Semua path relatif terhadap root paket net
 | docs/network/suricata-dan-integrasi-soc.md | c21c5053e29f5605293f6a571e70dcb684c50f12b4d48a70c941370df1cfd4c2 |
 | docs/network/tabel-ip-vlsm.md | 5d863c24bd2bd72be96922513790a4c33b5869e49b967c7ba60612de20a6d9bc |
 | docs/network/topologi-rpp.md | f49b3bce7c0f47d2167e9909d4b89ad9d200c8bff85c1c201b7b4c5d48acf498 |
-| docs/network/topologi-soc-1.png | 39e9d9e50bbbfc2156a47382ad7a236511aba154f041092e325bc05cc7993e1d |
+| docs/network/topologi-soc-1.png | aa4ad4c924b4076673da5931d3b7958317b1f59fd53a636245fc2deccb756162 |
 | evidence/network/hasil-uji.md | 9da5aa116d96f7e7734b2270a2b1b58c9d2de9b18c4f0f2ee9b8c7eafe951b76 |
 | evidence/network/README.md | 97b1650b6ab2a56002115f11d632428b08941ad4ac4d760d49a8c03f166bfe6f |
 | evidence/network/uji-kapasitas-32gb.md | 4e100a7365739181d8ec4946e3a8ea156e75012922ef1721f98b619da77f1506 |
