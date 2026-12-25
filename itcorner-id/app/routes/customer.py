@@ -27,7 +27,10 @@ from app.models import (
 from app.utils import format_rupiah
 from app.utils.cancellations import (
     CANCELLATION_REASON_CATEGORIES,
+    MANUAL_EXPIRY_REASON_CATEGORY,
+    apply_manual_order_expiry,
     evaluate_cancellation_eligibility,
+    is_manual_payment_expired,
     restore_order_stock_once,
 )
 from app.utils.midtrans_service import (
@@ -1235,6 +1238,45 @@ def upload_payment_proof(order_id):
             "Bukti pembayaran tidak dapat diganti pada status saat ini.",
             "warning"
         )
+        return redirect(url_for('customer.order_detail', order_id=order.id))
+
+    if is_manual_payment_expired(order, payment=payment, pending_cancel=pending_cancel):
+        pending_proof = (
+            PaymentProof.query
+            .filter_by(payment_id=payment.id, review_status="Menunggu")
+            .with_for_update()
+            .first()
+        )
+        if pending_proof is not None:
+            db.session.rollback()
+            flash(
+                "Bukti pembayaran tidak dapat diganti pada status saat ini.",
+                "warning"
+            )
+            return redirect(url_for('customer.order_detail', order_id=order.id))
+
+        try:
+            _, stock_restored = apply_manual_order_expiry(order, payment)
+            db.session.commit()
+            current_app.logger.info(
+                "MANUAL PAYMENT EXPIRED ON UPLOAD: order_id=%s, method=%s, reason=%s, stock_restored=%s",
+                order.id,
+                payment.method,
+                MANUAL_EXPIRY_REASON_CATEGORY,
+                stock_restored,
+            )
+            flash(
+                "Pembayaran untuk pesanan ini telah kedaluwarsa dan dibatalkan otomatis "
+                "sehingga tidak dapat dibayar lagi. Silakan buat pesanan baru jika masih ingin membeli.",
+                "warning"
+            )
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception(
+                "MANUAL PAYMENT EXPIRY ON UPLOAD FAILED: order_id=%s",
+                order.id,
+            )
+            flash("Bukti transfer gagal disimpan.", "danger")
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
     uploaded_file = request.files.get('payment_proof')

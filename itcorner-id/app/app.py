@@ -13,6 +13,7 @@ from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app.extensions import db, migrate, csrf, limiter, mail
 from app.routes import register_blueprints
+from app.utils.cancellations import register_cli_commands
 from sqlalchemy.engine import URL
 from app.models import User, Product, Payment, Order, OrderItem, ProductReview
 from decimal import Decimal, InvalidOperation
@@ -227,6 +228,7 @@ def register_error_handlers(target_app):
 
 
 register_error_handlers(app)
+register_cli_commands(app)
 
 # ==========================================
 # KONFIGURASI LOGGING (MODUL 8 / OWASP A09)
