@@ -1,0 +1,80 @@
+# Bukti Sinkronisasi NTP (Target Drift <= 2 detik) — KM-2
+# Timestamp (ISO 8601 WIB): 2026-12-25T22:06:36+0700
+# Perubahan sebelum verifikasi:
+#   4 VM Linux (web-server, mgmt-server, db-server, soc-siem) sebelumnya mengarah ke
+#   gateway 10.10.X.1 (synchronized: no) -> diperbaiki ke ntp.ubuntu.com id.pool.ntp.org
+#   dan layanan systemd-timesyncd di-restart.
+# Catatan jujur honeypot-server (10.10.10.3):
+#   Timezone masih Etc/UTC dan NTP tidak sinkron keluar karena kebijakan anti-pivoting/
+#   anti-egress HP04 (tidak ada outbound ke ntp.ubuntu.com); waktu UTC tetap selaras
+#   (< 1 detik terhadap 22:06:43 WIB = 15:06:43 UTC). Perintah timedatectl set-timezone
+#   Asia/Jakarta gagal sudo 3x saat sesi otomatis.
+
+=== VERIFIKASI FINAL NTP SEMUA VM LINUX (via mgmt-server 10.10.20.2) ===
+=== 10.10.10.2 ===
+web-server
+               Local time: Fri 2026-12-25 22:06:36 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 91.189.91.157 (ntp.ubuntu.com)
+       Offset: +2.563ms
+=== 10.10.20.2 ===
+mgmt-server
+               Local time: Fri 2026-12-25 22:06:37 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 185.125.190.56 (ntp.ubuntu.com)
+       Offset: +3.118ms
+=== 10.10.30.2 ===
+db-server
+               Local time: Fri 2026-12-25 22:06:38 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 185.125.190.56 (ntp.ubuntu.com)
+       Offset: -10.539ms
+=== 10.10.30.3 ===
+db-backup
+               Local time: Fri 2026-12-25 22:06:40 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 185.125.190.56 (ntp.ubuntu.com)
+       Offset: +1.092ms
+=== 10.10.40.2 ===
+soc-siem
+               Local time: Fri 2026-12-25 22:06:41 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 185.125.190.57 (ntp.ubuntu.com)
+       Offset: +5.860ms
+=== 10.10.40.3 ===
+soc-ir
+               Local time: Fri 2026-12-25 22:06:42 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 185.125.190.58 (ntp.ubuntu.com)
+       Offset: -963us
+=== 10.10.60.2 ===
+kali
+               Local time: Fri 2026-12-25 22:06:43 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
+System clock synchronized: yes
+       Server: 27.54.117.72 (0.debian.pool.ntp.org)
+       Offset: -11.715ms
+=== 10.10.10.3 (honeypot-server, isolated HP04) ===
+honeypot-server
+               Local time: Fri 2026-12-25 15:06:45 UTC
+                Time zone: Etc/UTC (UTC, +0000)
+System clock synchronized: no
+
+=== WINDOWS DC01 (10.10.20.3) — w32tm /query /status ===
+# Bukti visual: screenshots/windows_dc01_w32tm_ntp_status.png
+PS C:\Users\Administrator> w32tm /query /status
+Leap Indicator: 0(no warning)
+Stratum: 4 (secondary reference - syncd by (S)NTP)
+Precision: -23 (119.209ns per tick)
+Root Delay: 0.0532085s
+Root Dispersion: 0.0486854s
+ReferenceId: 0xCB591F0D (source IP:  203.89.31.13)
+Last Successful Sync Time: 12/25/2026 9:56:33 PM
+Source: 1.id.pool.ntp.org,0x8
+Poll Interval: 10 (1024s)

@@ -1,0 +1,67 @@
+{
+  "by_agent": {
+    "doc_count_error_upper_bound": 0,
+    "sum_other_doc_count": 0,
+    "buckets": [
+      { "key": "soc-siem", "doc_count": 613947 },
+      { "key": "win-server", "doc_count": 29873 },
+      { "key": "web-server", "doc_count": 9090 },
+      { "key": "win-client", "doc_count": 2385 },
+      { "key": "management-server", "doc_count": 1392 },
+      { "key": "database-server", "doc_count": 260 },
+      { "key": "database-backup", "doc_count": 253 },
+      { "key": "honeypot-sensor", "doc_count": 197 },
+      { "key": "ubuntu-client", "doc_count": 22 }
+    ]
+  },
+  "by_decoder": {
+    "doc_count_error_upper_bound": 0,
+    "sum_other_doc_count": 24,
+    "buckets": [
+      { "key": "pf", "doc_count": 613568 },
+      { "key": "windows_eventchannel", "doc_count": 30484 },
+      { "key": "json", "doc_count": 5083 },
+      { "key": "rootcheck", "doc_count": 1281 },
+      { "key": "syscheck_integrity_changed", "doc_count": 1258 },
+      { "key": "pam", "doc_count": 1048 },
+      { "key": "syscheck_new_entry", "doc_count": 792 },
+      { "key": "syscheck_deleted", "doc_count": 706 },
+      { "key": "syscheck_registry_key_modified", "doc_count": 665 },
+      { "key": "syscheck_registry_value_modified", "doc_count": 585 },
+      { "key": "dpkg-decoder", "doc_count": 509 },
+      { "key": "sshd", "doc_count": 428 },
+      { "key": "syscheck_registry_value_added", "doc_count": 393 },
+      { "key": "nginx-errorlog", "doc_count": 148 },
+      { "key": "systemd", "doc_count": 111 },
+      { "key": "syscheck_registry_key_added", "doc_count": 108 },
+      { "key": "ossec", "doc_count": 97 },
+      { "key": "kernel", "doc_count": 40 },
+      { "key": "sudo", "doc_count": 39 },
+      { "key": "web-accesslog", "doc_count": 30 }
+    ]
+  },
+  "by_location": {
+    "doc_count_error_upper_bound": 0,
+    "sum_other_doc_count": 0,
+    "buckets": [
+      { "key": "10.10.40.1", "doc_count": 613574 },
+      { "key": "EventChannel", "doc_count": 30484 },
+      { "key": "vulnerability-detector", "doc_count": 5064 },
+      { "key": "syscheck", "doc_count": 4523 },
+      { "key": "journald", "doc_count": 1690 },
+      { "key": "rootcheck", "doc_count": 1281 },
+      { "key": "/var/log/dpkg.log", "doc_count": 510 },
+      { "key": "/var/log/bunkerweb/error.log", "doc_count": 148 },
+      { "key": "netstat listening ports", "doc_count": 38 },
+      { "key": "/var/log/bunkerweb/access.log", "doc_count": 30 },
+      { "key": "wazuh-agent", "doc_count": 22 },
+      { "key": "logcollector", "doc_count": 19 },
+      { "key": "wazuh-monitord", "doc_count": 10 },
+      { "key": "/opt/itcorner-honeypot/logs/cowrie/cowrie.json", "doc_count": 8 },
+      { "key": "wazuh-remoted", "doc_count": 7 },
+      { "key": "10.10.1.1", "doc_count": 5 },
+      { "key": "sca", "doc_count": 5 },
+      { "key": "df -P", "doc_count": 1 }
+    ]
+  }
+}
