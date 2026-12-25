@@ -21,6 +21,16 @@ soc/
 │   ├── misp/                              # override docker-compose & .env.example MISP 3.0
 │   ├── incident-response/                 # IR-RUNBOOK, PLAYBOOKS-TH01-TH12, FP tuning, template PIR/TheHive
 │   └── scripts/                           # tailscale-mss-clamp.sh & systemd service (MTU 1280 / MSS 1240)
+├── km/                                    # Paket bukti & tracker Kriteria Minimum RKS301 (KM-1 s.d. KM-8)
+│   ├── README.md                          # Master tracker, 4 SOP pelaporan wajib, & deklarasi versi alat
+│   ├── KM-1-segmentasi-dan-sumber-log/
+│   ├── KM-2-pengumpulan-log-terpusat/
+│   ├── KM-3-deteksi-insiden/              # Berisi raw JSON & screenshot live Suricata (100106, 100133)
+│   ├── KM-4-triase-tiket-dan-fp-tuning/
+│   ├── KM-5-threat-intelligence/
+│   ├── KM-6-respons-insiden/
+│   ├── KM-7-notifikasi-dan-visualisasi/   # Berisi screenshot live Telegram (100106, 100133, 87702)
+│   └── KM-8-rbac-platform-soc/
 ├── docs/
 │   └── threat_matrix_soc.md               # Pemetaan log 13 VM & 12 skenario ancaman (TH-01..TH-12)
 └── evidence/                              # Bukti alert Wazuh, Telegram, TheHive, Cortex, MISP, Honeypot
@@ -32,4 +42,5 @@ soc/
 
 - **Decoder & Aturan Kustom Wazuh (`local_decoder.xml` + `local_rules.xml` 26 rules termasuk `100130–100133`):** [`wazuh/local_decoder.xml`](wazuh/local_decoder.xml) & [`wazuh/local_rules.xml`](wazuh/local_rules.xml) (rule `100101` mengacu `if_sid 31333` dari `/var/log/bunkerweb/error.log`, `100106`/`100133` dari Suricata `86601`).
 - **Threat Matrix 12 Skenario:** [`docs/threat_matrix_soc.md`](docs/threat_matrix_soc.md).
+- **Tracker & Bukti `KM-1` s.d. `KM-8` (RKS301):** [`km/README.md`](km/README.md).
 - **Runbook & Playbook IR TH-01..TH-12:** [`soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).
