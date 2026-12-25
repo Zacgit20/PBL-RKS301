@@ -1282,3 +1282,111 @@ def test_f01_db_failure_rolls_back_webhook_and_cancellation_atomically(midtrans_
         assert c_after.status == "Menunggu Persetujuan"
         assert c_after.stock_restored is True
         assert Product.query.first().stock == 8
+
+
+def test_midtrans_signature_key_helper_fallback_and_override():
+    from app.utils.midtrans_service import get_midtrans_signature_key
+
+    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-1", "MIDTRANS_SIGNATURE_KEY": "sig-1"}) == "sig-1"
+    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-1", "MIDTRANS_SIGNATURE_KEY": "  "}) == "srv-1"
+    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": " srv-2 ", "MIDTRANS_SIGNATURE_KEY": ""}) == "srv-2"
+    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-3"}) == "srv-3"
+    assert get_midtrans_signature_key({}) == ""
+
+
+def test_midtrans_webhook_uses_signature_key_when_configured_and_keeps_server_key_for_snap(midtrans_app):
+    """Multi-key Midtrans: webhook pakai MIDTRANS_SIGNATURE_KEY, Snap API tetap pakai MIDTRANS_SERVER_KEY."""
+    sig_secret = "Mid-server-UNITTEST-SIGNATURE-KEY"
+    midtrans_app.config["MIDTRANS_SIGNATURE_KEY"] = sig_secret
+
+    _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-MULTI", qty=1)
+    client = midtrans_app.test_client()
+    gross_str = "2035000.00"
+
+    # Signature yang dibuat memakai MIDTRANS_SERVER_KEY harus ditolak saat MIDTRANS_SIGNATURE_KEY diset
+    wrong_resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-SIG-MULTI",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "fraud_status": "accept",
+            "payment_type": "bank_transfer",
+            "transaction_id": "tx-sig-wrong",
+            "signature_key": _make_signature("ORD-SIG-MULTI", "200", gross_str, TEST_SERVER_KEY),
+        },
+    )
+    assert wrong_resp.status_code == 403
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-SIG-MULTI").status == "Menunggu Pembayaran"
+        assert Payment.query.filter_by(order_id="ORD-SIG-MULTI").first().status == "Menunggu Pembayaran"
+
+    # Signature yang dibuat memakai MIDTRANS_SIGNATURE_KEY harus diterima (200)
+    ok_resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-SIG-MULTI",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "fraud_status": "accept",
+            "payment_type": "bank_transfer",
+            "transaction_id": "tx-sig-ok",
+            "signature_key": _make_signature("ORD-SIG-MULTI", "200", gross_str, sig_secret),
+        },
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.get_json()["status"] == "ok"
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-SIG-MULTI").status == "Diproses"
+        pay = Payment.query.filter_by(order_id="ORD-SIG-MULTI").first()
+        assert pay.status == "Disetujui"
+        assert pay.midtrans_transaction_id == "tx-sig-ok"
+        assert pay.midtrans_transaction_status == "settlement"
+
+    # Snap Token API tetap menggunakan MIDTRANS_SERVER_KEY, bukan MIDTRANS_SIGNATURE_KEY
+    _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-SNAP", qty=1)
+    with midtrans_app.app_context():
+        cust_id = User.query.filter_by(email="midtrans.a@example.com").first().id
+        pay_snap = Payment.query.filter_by(order_id="ORD-SIG-SNAP").first()
+        pay_snap.snap_token = None
+        pay_snap.snap_redirect_url = None
+        db.session.commit()
+
+    _login(client, cust_id)
+    fake_resp = MagicMock(status_code=201)
+    fake_resp.json.return_value = {"token": "snap-tok-server-key", "redirect_url": "https://app.sandbox.midtrans.com/snap/v4/redirection/snap-tok-server-key"}
+    from app.utils.midtrans_service import ThreadSafeFakeRedis
+    midtrans_app.config["MIDTRANS_SNAP_REDIS_CLIENT"] = ThreadSafeFakeRedis()
+
+    with patch("app.utils.midtrans_service.requests.post", return_value=fake_resp) as mock_post:
+        tok_resp = client.post("/orders/ORD-SIG-SNAP/midtrans/token")
+    assert tok_resp.status_code == 200
+    assert mock_post.call_args.kwargs["auth"] == (TEST_SERVER_KEY, "")
+
+
+def test_midtrans_webhook_falls_back_to_server_key_when_signature_key_empty(midtrans_app):
+    """Jika MIDTRANS_SIGNATURE_KEY kosong/unset, webhook tetap memakai MIDTRANS_SERVER_KEY."""
+    midtrans_app.config["MIDTRANS_SIGNATURE_KEY"] = ""
+    _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-FALLBACK", qty=1)
+    client = midtrans_app.test_client()
+    gross_str = "2035000.00"
+
+    resp = client.post(
+        "/payments/midtrans/notification",
+        json={
+            "order_id": "ORD-SIG-FALLBACK",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "fraud_status": "accept",
+            "payment_type": "bank_transfer",
+            "transaction_id": "tx-sig-fallback",
+            "signature_key": _make_signature("ORD-SIG-FALLBACK", "200", gross_str, TEST_SERVER_KEY),
+        },
+    )
+    assert resp.status_code == 200
+    with midtrans_app.app_context():
+        assert db.session.get(Order, "ORD-SIG-FALLBACK").status == "Diproses"
+        assert Payment.query.filter_by(order_id="ORD-SIG-FALLBACK").first().status == "Disetujui"

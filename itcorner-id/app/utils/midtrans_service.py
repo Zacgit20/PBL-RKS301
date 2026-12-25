@@ -131,6 +131,15 @@ def is_midtrans_available(config=None):
     return enabled and bool(server_key) and bool(client_key)
 
 
+def get_midtrans_signature_key(config=None):
+    """Ambil key validasi signature webhook Midtrans dengan fallback ke Server Key."""
+    cfg = config if config is not None else current_app.config
+    signature_key = (cfg.get("MIDTRANS_SIGNATURE_KEY") or "").strip()
+    if signature_key:
+        return signature_key
+    return (cfg.get("MIDTRANS_SERVER_KEY") or "").strip()
+
+
 def get_midtrans_snap_api_url(is_production=False):
     return PRODUCTION_SNAP_API_URL if is_production else SANDBOX_SNAP_API_URL
 

@@ -37,6 +37,7 @@ from app.utils.midtrans_service import (
     MIDTRANS_PAYMENT_METHOD,
     apply_midtrans_notification,
     execute_snap_token_singleflight,
+    get_midtrans_signature_key,
     get_midtrans_snap_js_url,
     is_midtrans_available,
 )
@@ -2237,8 +2238,8 @@ def create_midtrans_snap_token(order_id):
 def midtrans_notification_webhook():
     """Webhook resmi notifikasi server-to-server Midtrans."""
     payload = request.get_json(silent=True)
-    server_key = current_app.config.get("MIDTRANS_SERVER_KEY", "")
-    status_code, message = apply_midtrans_notification(payload, server_key)
+    verification_key = get_midtrans_signature_key()
+    status_code, message = apply_midtrans_notification(payload, verification_key)
     return jsonify({
         "status": "ok" if status_code == 200 else "error",
         "message": message,

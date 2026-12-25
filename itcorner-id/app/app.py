@@ -172,6 +172,9 @@ app.config["MIDTRANS_SERVER_KEY"] = (
 app.config["MIDTRANS_CLIENT_KEY"] = (
     os.getenv("MIDTRANS_CLIENT_KEY") or ""
 ).strip()
+app.config["MIDTRANS_SIGNATURE_KEY"] = (
+    os.getenv("MIDTRANS_SIGNATURE_KEY") or ""
+).strip()
 
 
 db.init_app(app)
