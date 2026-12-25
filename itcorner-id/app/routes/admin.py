@@ -46,6 +46,12 @@ from app.utils.midtrans_service import (
     MIDTRANS_PAYMENT_METHOD,
     _restore_stock_once_from_gateway,
 )
+from app.utils.shipping import (
+    COURIER_CHOICES,
+    SHIPPING_EDITABLE_STATUSES,
+    build_shipping_summary,
+    validate_shipping_input,
+)
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -2026,6 +2032,8 @@ def admin_orders():
                 User.name.ilike(pattern, escape='\\'),
                 User.email.ilike(pattern, escape='\\'),
                 Order.recipient_name.ilike(pattern, escape='\\'),
+                Order.tracking_number.ilike(pattern, escape='\\'),
+                Order.courier_name.ilike(pattern, escape='\\'),
             )
         )
 
@@ -2059,6 +2067,11 @@ def admin_orders():
         )
         payment_status = payment.status if payment else '-'
         next_status = ORDER_ALLOWED_TRANSITIONS.get(order.status)
+        shipping = build_shipping_summary(
+            order,
+            payment=payment,
+            latest_cancel=latest_cancel,
+        )
 
         order_items = []
         subtotal_amount = Decimal("0")
@@ -2101,6 +2114,19 @@ def admin_orders():
             'has_pending_cancel': has_pending_cancel,
             'order_items': order_items,
             'next_status': next_status,
+            'courier_name': shipping['courier_name'],
+            'tracking_number': shipping['tracking_number'],
+            'shipping_note': shipping['shipping_note'],
+            'shipping_updated_at': shipping['shipping_updated_at'],
+            'shipped_at': shipping['shipped_at'],
+            'delivered_at': shipping['delivered_at'],
+            'has_shipping_info': shipping['has_shipping_info'],
+            'shipping_history': shipping['history'],
+            'can_edit_shipping': bool(
+                order.status in SHIPPING_EDITABLE_STATUSES
+                and payment_status == 'Disetujui'
+                and not has_pending_cancel
+            ),
             'can_advance': bool(
                 next_status is not None
                 and payment_status == 'Disetujui'
@@ -2122,6 +2148,7 @@ def admin_orders():
         shipped_count=shipped_count,
         status_filter=status_filter,
         search_query=search_query,
+        courier_choices=COURIER_CHOICES,
     )
 
 
@@ -2133,9 +2160,17 @@ def update_order_status():
         return redirect(url_for('auth.login'))
 
     order_id = request.form.get('order_id', '').strip()
+    action_type = request.form.get('action_type', '').strip()
     target_status = request.form.get('target_status', '').strip()
 
-    if not order_id or target_status not in ('Dikirim', 'Selesai'):
+    is_save_shipping = (action_type == 'save_shipping')
+    if not order_id or action_type not in ('', 'status', 'save_shipping'):
+        flash("Permintaan pembaruan status pesanan tidak valid.", "error")
+        return redirect(
+            url_for('admin.admin_orders', order=order_id) if order_id else url_for('admin.admin_orders')
+        )
+
+    if not is_save_shipping and target_status not in ('Dikirim', 'Selesai'):
         flash("Permintaan pembaruan status pesanan tidak valid.", "error")
         return redirect(
             url_for('admin.admin_orders', order=order_id) if order_id else url_for('admin.admin_orders')
@@ -2168,6 +2203,73 @@ def update_order_status():
             .first()
         )
 
+        if is_save_shipping:
+            if order.status not in SHIPPING_EDITABLE_STATUSES:
+                db.session.rollback()
+                flash(
+                    f"Informasi pengiriman tidak dapat diubah saat pesanan berstatus {order.status}.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if payment is None or payment.status != 'Disetujui':
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman tidak dapat disimpan karena pembayaran belum berstatus Disetujui.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if pending_cancel is not None:
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman tidak dapat disimpan karena terdapat permintaan pembatalan "
+                    "yang menunggu persetujuan Admin.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            validated_shipping, shipping_error = validate_shipping_input(
+                request.form.get('courier_name', ''),
+                request.form.get('tracking_number', ''),
+                request.form.get('shipping_note', ''),
+            )
+            if shipping_error:
+                db.session.rollback()
+                flash(shipping_error, "warning")
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if (
+                order.courier_name == validated_shipping['courier_name']
+                and order.tracking_number == validated_shipping['tracking_number']
+                and order.shipping_note == validated_shipping['shipping_note']
+            ):
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman sudah tersimpan dan tidak ada perubahan baru.",
+                    "info",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            order.courier_name = validated_shipping['courier_name']
+            order.tracking_number = validated_shipping['tracking_number']
+            order.shipping_note = validated_shipping['shipping_note']
+            order.shipping_updated_at = now
+            db.session.commit()
+
+            logging.info(
+                "ORDER SHIPPING UPDATED: Admin ID %s memperbarui pengiriman pesanan %s (kurir=%s)",
+                admin_user.id,
+                order.id,
+                order.courier_name,
+            )
+            flash(
+                f"Informasi pengiriman pesanan {order.id} berhasil disimpan.",
+                "success",
+            )
+            return redirect(url_for('admin.admin_orders', order=order.id))
+
         expected_next = ORDER_ALLOWED_TRANSITIONS.get(order.status)
         if expected_next != target_status:
             db.session.rollback()
@@ -2194,6 +2296,36 @@ def update_order_status():
             )
             return redirect(url_for('admin.admin_orders', order=order.id))
 
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if target_status == 'Dikirim':
+            shipping_form_submitted = (
+                request.form.get('shipping_form_submitted') == '1'
+                or any(
+                    field in request.form
+                    for field in ('courier_name', 'tracking_number', 'shipping_note')
+                )
+            )
+            if shipping_form_submitted:
+                validated_shipping, shipping_error = validate_shipping_input(
+                    request.form.get('courier_name', ''),
+                    request.form.get('tracking_number', ''),
+                    request.form.get('shipping_note', ''),
+                )
+                if shipping_error:
+                    db.session.rollback()
+                    flash(shipping_error, "warning")
+                    return redirect(url_for('admin.admin_orders', order=order.id))
+
+                order.courier_name = validated_shipping['courier_name']
+                order.tracking_number = validated_shipping['tracking_number']
+                order.shipping_note = validated_shipping['shipping_note']
+
+            order.shipped_at = order.shipped_at or now
+            order.shipping_updated_at = now
+        elif target_status == 'Selesai':
+            order.delivered_at = order.delivered_at or now
+            order.shipping_updated_at = now
+
         previous_status = order.status
         order.status = target_status
         db.session.commit()
@@ -2213,9 +2345,10 @@ def update_order_status():
     except Exception:
         db.session.rollback()
         logging.exception(
-            "UPDATE ORDER STATUS FAILED: admin_id=%s, order_id=%s, target_status=%s",
+            "UPDATE ORDER STATUS FAILED: admin_id=%s, order_id=%s, action_type=%s, target_status=%s",
             admin_user.id,
             order_id,
+            action_type,
             target_status,
         )
         flash("Gagal memperbarui status pesanan.", "error")

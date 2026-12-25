@@ -1,5 +1,6 @@
 import sys
 import os
+import errno
 import logging
 import uuid
 from dotenv import load_dotenv
@@ -59,15 +60,12 @@ app.config["PRODUCT_UPLOAD_FOLDER"] = os.path.join(
     "products"
 )
 
-os.makedirs(app.config["PRODUCT_UPLOAD_FOLDER"], exist_ok=True)
-
 app.config["PROFILE_UPLOAD_FOLDER"] = os.path.join(
     app.root_path,
     "static",
     "uploads",
     "profiles"
 )
-os.makedirs(app.config["PROFILE_UPLOAD_FOLDER"], exist_ok=True)
 
 # Penyimpanan privat bukti pembayaran (tidak berada di static).
 app.config["PAYMENT_PROOF_UPLOAD_FOLDER"] = os.path.join(
@@ -75,7 +73,32 @@ app.config["PAYMENT_PROOF_UPLOAD_FOLDER"] = os.path.join(
     "private_uploads",
     "payment_proofs"
 )
-os.makedirs(app.config["PAYMENT_PROOF_UPLOAD_FOLDER"], exist_ok=True)
+
+
+def _ensure_upload_dir_best_effort(path):
+    """Siapkan direktori upload saat startup; jangan gagalkan boot container pada mount read-only."""
+    if os.path.isdir(path):
+        return False
+    try:
+        os.makedirs(path, exist_ok=True)
+        return True
+    except OSError as exc:
+        if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            logging.warning(
+                "STARTUP UPLOAD DIR SKIPPED (READ-ONLY/PERMISSION): path=%s (%s)",
+                path,
+                exc.strerror or exc,
+            )
+            return False
+        raise
+
+
+for _upload_dir_key in (
+    "PRODUCT_UPLOAD_FOLDER",
+    "PROFILE_UPLOAD_FOLDER",
+    "PAYMENT_PROOF_UPLOAD_FOLDER",
+):
+    _ensure_upload_dir_best_effort(app.config[_upload_dir_key])
 
 def process_product_image(file):
     if not file or not file.filename:

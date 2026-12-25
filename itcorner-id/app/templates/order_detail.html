@@ -256,6 +256,109 @@
         </p>
     </div>
 
+    <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4" id="informasi-pengiriman">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="font-bold text-slate-800">Informasi Pengiriman</h2>
+                <p class="text-xs text-slate-500 mt-1">
+                    Perkembangan status pengiriman pesanan Anda.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                {% if order.status != 'Dibatalkan' and shipping_info and shipping_info.has_shipping_info %}
+                <span class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold">
+                    Simulasi Pengiriman Manual
+                </span>
+                {% endif %}
+                <span class="px-3 py-1 rounded-full text-xs font-bold
+                    {% if order.status == 'Diproses' %}bg-indigo-100 text-indigo-700
+                    {% elif order.status == 'Dikirim' %}bg-purple-100 text-purple-700
+                    {% elif order.status == 'Selesai' %}bg-emerald-100 text-emerald-700
+                    {% elif order.status == 'Dibatalkan' %}bg-rose-100 text-rose-700
+                    {% else %}bg-amber-100 text-amber-700{% endif %}">
+                    {{ order.status }}
+                </span>
+            </div>
+        </div>
+
+        {% if order.status == 'Dibatalkan' %}
+        <div class="rounded-xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-700">
+            Pesanan ini telah dibatalkan sehingga tidak dilanjutkan ke proses pengiriman.
+        </div>
+        {% elif shipping_info and shipping_info.has_shipping_info %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm">
+            <div>
+                <p class="text-xs text-slate-500">Kurir / Ekspedisi</p>
+                <p class="font-semibold text-slate-800 mt-0.5">{{ shipping_info.courier_name or 'Belum tersedia' }}</p>
+            </div>
+            <div>
+                <p class="text-xs text-slate-500">Nomor Resi</p>
+                <p class="font-semibold text-slate-800 mt-0.5 break-all">
+                    {% if shipping_info.tracking_number %}{{ shipping_info.tracking_number }}
+                    {% elif shipping_info.courier_name == 'Kurir Toko' %}Tidak menggunakan nomor resi (Kurir Toko)
+                    {% else %}Belum tersedia{% endif %}
+                </p>
+            </div>
+            {% if shipping_info.shipping_updated_at %}
+            <div>
+                <p class="text-xs text-slate-500">Terakhir Diperbarui</p>
+                <p class="font-medium text-slate-800 mt-0.5">{{ shipping_info.shipping_updated_at }}</p>
+            </div>
+            {% endif %}
+            {% if shipping_info.shipped_at %}
+            <div>
+                <p class="text-xs text-slate-500">Waktu Dikirim</p>
+                <p class="font-medium text-slate-800 mt-0.5">{{ shipping_info.shipped_at }}</p>
+            </div>
+            {% endif %}
+            {% if shipping_info.delivered_at %}
+            <div>
+                <p class="text-xs text-slate-500">Waktu Selesai</p>
+                <p class="font-medium text-slate-800 mt-0.5">{{ shipping_info.delivered_at }}</p>
+            </div>
+            {% endif %}
+            {% if shipping_info.shipping_note %}
+            <div class="sm:col-span-2">
+                <p class="text-xs text-slate-500">Catatan Pengiriman</p>
+                <p class="text-slate-700 mt-0.5 whitespace-pre-line break-words">{{ shipping_info.shipping_note }}</p>
+            </div>
+            {% endif %}
+        </div>
+        <p class="text-xs text-slate-500 bg-blue-50/70 border border-blue-100 rounded-xl px-4 py-2.5">
+            Catatan: Informasi kurir dan nomor resi ini merupakan simulasi pengiriman manual oleh Admin, bukan pelacakan otomatis dari API ekspedisi sungguhan.
+        </p>
+        {% else %}
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm text-slate-600">
+            Informasi kurir dan nomor resi belum tersedia untuk pesanan ini.
+        </div>
+        {% endif %}
+
+        {% if shipping_info and shipping_info.history %}
+        <div class="border-t border-slate-100 pt-4 space-y-3">
+            <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider">Riwayat Pengiriman</h3>
+            <ol class="space-y-3 text-sm">
+                {% for event in shipping_info.history %}
+                <li class="flex items-start gap-3">
+                    <span class="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0
+                        {% if event.state == 'cancelled' %}bg-rose-500
+                        {% elif event.state == 'current' %}bg-blue-600
+                        {% else %}bg-emerald-500{% endif %}"></span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p class="font-semibold text-slate-800">{{ event.title }}</p>
+                            {% if event.timestamp %}
+                            <span class="text-xs text-slate-400">{{ event.timestamp }}</span>
+                            {% endif %}
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5 break-words">{{ event.detail }}</p>
+                    </div>
+                </li>
+                {% endfor %}
+            </ol>
+        </div>
+        {% endif %}
+    </div>
+
     <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4" id="pembatalan-pesanan">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>

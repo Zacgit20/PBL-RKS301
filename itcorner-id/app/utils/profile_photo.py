@@ -7,6 +7,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_PROFILE_IMAGE_DIMENSION = 4000
+MAX_PROFILE_IMAGE_PIXELS = 16_000_000
 PROFILE_UPLOAD_PREFIX = "uploads/profiles/"
 
 
@@ -35,17 +36,22 @@ def process_profile_image(file, upload_folder):
 
     try:
         image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
-        image.verify()
 
-        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
-        if image.format not in ("JPEG", "PNG", "WEBP"):
-            raise ValueError("Format gambar harus JPG, PNG, atau WebP.")
+        # Periksa batas piksel dan dimensi sebelum decoding penuh / verify().
+        if image.width * image.height > MAX_PROFILE_IMAGE_PIXELS:
+            raise ValueError("Jumlah piksel gambar maksimal 16 juta.")
 
         if (
             image.width > MAX_PROFILE_IMAGE_DIMENSION
             or image.height > MAX_PROFILE_IMAGE_DIMENSION
         ):
             raise ValueError("Dimensi gambar maksimal 4000 x 4000 piksel.")
+
+        image.verify()
+
+        image = Image.open(BytesIO(image_data), formats=("JPEG", "PNG", "WEBP"))
+        if image.format not in ("JPEG", "PNG", "WEBP"):
+            raise ValueError("Format gambar harus JPG, PNG, atau WebP.")
 
         image = ImageOps.exif_transpose(image).convert("RGB")
 
@@ -56,8 +62,8 @@ def process_profile_image(file, upload_folder):
         return f"{PROFILE_UPLOAD_PREFIX}{filename}"
     except ValueError:
         raise
-    except (UnidentifiedImageError, OSError) as error:
-        raise ValueError(f"Gambar tidak valid: {error}") from error
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Gambar tidak valid atau dimensinya terlalu besar.") from error
 
 
 def delete_profile_image_file(relative_path, upload_folder):

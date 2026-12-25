@@ -244,3 +244,102 @@ def test_admin_sidebar_consistent_across_all_pages(profile_app):
         assert b"LR" in res.data, route
         assert b"Data dashboard dari database" not in res.data, route
         assert b"Data laporan dari database" not in res.data, route
+
+
+def test_readonly_mount_upload_dir_helper_allows_startup_and_upload_creates_folder(profile_app, tmp_path):
+    """Startup container pada mount :ro tidak boleh crash walau folder profiles belum ada."""
+    import errno
+    from unittest.mock import patch
+    from app.app import _ensure_upload_dir_best_effort
+
+    ro_missing_dir = tmp_path / "ro_uploads" / "profiles"
+    with patch("app.app.os.makedirs", side_effect=OSError(errno.EROFS, "Read-only file system")):
+        assert _ensure_upload_dir_best_effort(str(ro_missing_dir)) is False
+
+    # Existing directory short-circuits without touching mkdir even on :ro mount
+    ro_existing_dir = tmp_path / "ro_existing"
+    ro_existing_dir.mkdir()
+    with patch("app.app.os.makedirs", side_effect=AssertionError("should not call makedirs")):
+        assert _ensure_upload_dir_best_effort(str(ro_existing_dir)) is False
+
+    # Non-read-only OS errors still surface rather than hiding real disk failures
+    with patch("app.app.os.makedirs", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+        with pytest.raises(OSError):
+            _ensure_upload_dir_best_effort(str(ro_missing_dir))
+
+    # Candidate /health endpoint stays operational and upload lazily creates folder when writable
+    client = profile_app.test_client()
+    assert client.get("/health").status_code == 200
+
+    lazy_dir = tmp_path / "lazy_rw" / "profiles"
+    profile_app.config["PROFILE_UPLOAD_FOLDER"] = str(lazy_dir)
+    with profile_app.app_context():
+        cust = User.query.filter_by(email="budi.cust@example.com").first()
+    _login_session(client, cust)
+
+    res = client.post(
+        "/profile/photo",
+        data={"profile_photo": (_make_image_bytes("PNG"), "lazy_avatar.png")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert res.status_code == 200
+    assert b"Foto profil berhasil diperbarui." in res.data
+    assert lazy_dir.is_dir()
+
+
+def test_profile_photo_rejects_oversized_dimensions_before_verify_and_handles_bomb(profile_app, tmp_path):
+    """Tolak >4000px / >16MP sebelum verify() dan tangani DecompressionBombError tanpa HTTP 500."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+    from app.utils.profile_photo import process_profile_image
+
+    # 1. Dimensi > 4000 piksel ditolak sebelum verify()
+    fake_wide = SimpleNamespace(
+        width=4001,
+        height=100,
+        verify=MagicMock(side_effect=AssertionError("verify() tidak boleh dipanggil")),
+    )
+    with patch("app.utils.profile_photo.Image.open", return_value=fake_wide):
+        with pytest.raises(ValueError, match="4000 x 4000"):
+            process_profile_image(
+                SimpleNamespace(filename="wide.png", read=lambda: b"fake"),
+                str(tmp_path),
+            )
+    assert fake_wide.verify.call_count == 0
+
+    # 2. Total piksel > 16 juta ditolak sebelum verify()
+    fake_pixels = SimpleNamespace(
+        width=4001,
+        height=4000,
+        verify=MagicMock(side_effect=AssertionError("verify() tidak boleh dipanggil")),
+    )
+    with patch("app.utils.profile_photo.Image.open", return_value=fake_pixels):
+        with pytest.raises(ValueError, match="16 juta"):
+            process_profile_image(
+                SimpleNamespace(filename="huge_pixels.png", read=lambda: b"fake"),
+                str(tmp_path),
+            )
+    assert fake_pixels.verify.call_count == 0
+
+    # 3. DecompressionBombError pada endpoint /profile/photo harus menghasilkan redirect + flash error, bukan 500
+    client = profile_app.test_client()
+    with profile_app.app_context():
+        cust = User.query.filter_by(email="budi.cust@example.com").first()
+    _login_session(client, cust)
+
+    with patch(
+        "app.utils.profile_photo.Image.open",
+        side_effect=Image.DecompressionBombError("Image size exceeds limit"),
+    ):
+        res = client.post(
+            "/profile/photo",
+            data={"profile_photo": (_make_image_bytes("PNG"), "bomb.png")},
+            content_type="multipart/form-data",
+            follow_redirects=False,
+        )
+        assert res.status_code == 302
+        follow = client.get(res.headers["Location"])
+        assert follow.status_code == 200
+        assert b"Gambar tidak valid atau dimensinya terlalu besar." in follow.data

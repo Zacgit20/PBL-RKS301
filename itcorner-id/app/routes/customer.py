@@ -45,6 +45,7 @@ from app.utils.notifications import (
     build_order_notification,
     get_customer_order_notifications,
 )
+from app.utils.shipping import build_shipping_summary
 from app.utils.invoice_pdf import generate_order_invoice_pdf
 
 
@@ -1989,6 +1990,11 @@ def order_detail(order_id):
         latest_proof=latest_proof,
         latest_cancel=latest_cancel
     )
+    shipping_info = build_shipping_summary(
+        order,
+        payment=payment,
+        latest_cancel=latest_cancel,
+    )
 
     midtrans_enabled = is_midtrans_available()
     is_midtrans_prod = bool(current_app.config.get("MIDTRANS_IS_PRODUCTION"))
@@ -2002,6 +2008,7 @@ def order_detail(order_id):
         cancel_eligibility=cancel_eligibility,
         cancellation_reasons=CANCELLATION_REASON_CATEGORIES,
         order_notification=order_notification,
+        shipping_info=shipping_info,
         items_data=items_data,
         subtotal_amount=format_rupiah(subtotal_amount),
         shipping_fee=format_rupiah(order.shipping_fee),
