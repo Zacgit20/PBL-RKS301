@@ -83,13 +83,13 @@
     </mitre>
   </rule>
 
-  <!-- 7. TH-06: Percobaan Akses Langsung Tanpa Izin ke Database PostgreSQL (SID 1000003) -->
+  <!-- 7. FIM Kritis: Perubahan File Konfigurasi Sistem / WAF / Aplikasi (diselaraskan dengan server lab & tuning 100132) -->
   <rule id="100107" level="12">
-    <if_sid>86601</if_sid>
-    <field name="alert.signature_id">^1000003$</field>
-    <description>ITCorner SOC: Percobaan Akses Langsung Tanpa Izin ke PostgreSQL (10.10.30.2:5432)</description>
+    <if_sid>550</if_sid>
+    <field name="file" type="pcre2">^(/etc/bunkerweb/|/etc/nginx/|/etc/|/opt/itcorner/)</field>
+    <description>ITCorner SOC: Perubahan File Konfigurasi Kritis Terdeteksi oleh Wazuh FIM</description>
     <mitre>
-      <id>T1046</id>
+      <id>T1565.001</id>
     </mitre>
   </rule>
 
@@ -244,6 +244,20 @@
     <field name="file">^/etc/cups/subscriptions\.conf$</field>
     <description>ITCorner SOC Tuning: Routine CUPS printer subscription file update (excluded from Critical FIM 100107).</description>
     <group>syscheck,false_positive_tuning,itcorner_soc,</group>
+  </rule>
+
+</group>
+
+<group name="itcorner,soc,suricata,">
+
+  <!-- TH-06: Percobaan Akses Langsung Tanpa Izin ke Database PostgreSQL (Suricata SID 1000003) -->
+  <rule id="100133" level="12">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature_id">^1000003$</field>
+    <description>ITCorner SOC: Percobaan Akses Langsung Tanpa Izin ke PostgreSQL (10.10.30.2:5432)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
   </rule>
 
 </group>
