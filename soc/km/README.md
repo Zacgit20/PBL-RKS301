@@ -16,7 +16,7 @@
 | **KM-3** | Deteksi insiden (custom rules, uji positif/negatif) | `20%` | **100%** | **LENGKAP (3 raw JSON + 1 raw uji negatif + 3 screenshot)** | [`KM-3-deteksi-insiden/`](KM-3-deteksi-insiden/) |
 | **KM-4** | Triase alert, 3 tiket TheHive, & `>= 1` False Positive tuning | `12%` | **100%** | **LENGKAP (raw JSON + wazuh-logtest + 3 screenshot Cases `#2–#4`)** | [`KM-4-triase-tiket-dan-fp-tuning/`](KM-4-triase-tiket-dan-fp-tuning/) |
 | **KM-5** | Threat Intelligence (feed aktif + enrichment + hunting) | `10%` | **100%** | **LENGKAP (3 raw JSON + 3 screenshot)** | [`KM-5-threat-intelligence/`](KM-5-threat-intelligence/) |
-| **KM-6** | Respons insiden (2 runbook, auto-response, 1 PIR) | `15%` | **85%** | Terdokumentasi (PR #14) | [`KM-6-respons-insiden/`](KM-6-respons-insiden/) |
+| **KM-6** | Respons insiden (2 runbook, auto-response, 1 PIR) | `15%` | **100%** | **LENGKAP (2 raw files + 1 screenshot + Runbook/PIR)** | [`KM-6-respons-insiden/`](KM-6-respons-insiden/) |
 | **KM-7** | Notifikasi tersaring & Dashboard `>= 4` metrik SOC | `8%` | **100%** | **LENGKAP (1 raw JSON + 3 screenshot)** | [`KM-7-notifikasi-dan-visualisasi/`](KM-7-notifikasi-dan-visualisasi/) |
 | **KM-8** | RBAC platform SOC (`>= 3` peran + uji akses negatif) | `8%` | **100%** | **LENGKAP (2 raw HTTP logs + 6 screenshot)** | [`KM-8-rbac-platform-soc/`](KM-8-rbac-platform-soc/) |
 | **Logbook** | Kejujuran pelaporan & logbook mingguan | `5%` | Cek tim | Di Laporan Akhir | — |
