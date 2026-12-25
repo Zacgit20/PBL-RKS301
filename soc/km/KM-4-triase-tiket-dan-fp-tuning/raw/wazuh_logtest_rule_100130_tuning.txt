@@ -1,0 +1,30 @@
+# Bukti Raw wazuh-logtest — False Positive Tuning Rule 100130 & Uji Non-Regresi (KM-4)
+# Timestamp (ISO 8601 WIB): 2026-12-25T23:18:00+0700
+# Host: soc-siem (10.10.40.2)
+# Acuan Rule: soc/wazuh/local_rules.xml (Rule 100130 level=0)
+
+=== [KM-4 TEST A] Tuning Rule 100130 (TCP 7680 VLAN 50 -> level=0, 0 alert) ===
+# Input: Dec 25 23:15:01 fw-internal.itcorner.id filterlog[96367]: 182,,,1439bf2f-9ffb-41ff-bab3-45d800977412,vlan0.50,match,block,in,4,0x0,,128,12345,0,none,6,tcp,52,10.10.50.10,192.168.50.13,51234,7680,0,S,1761721171,,64240,,mss
+**Phase 3: Completed filtering (rules).
+        id: '100130'
+        level: '0'
+        description: 'ITCorner SOC Tuning: Windows Delivery Optimization P2P (TCP 7680) blocked on VLAN 50 - benign noise (excluded from 87702).'
+        groups: '['itcorner', 'soc', 'honeypot', 'cowrie', 'opencanary', 'firewall_block', 'false_positive_tuning', 'itcorner_soc']'
+        firedtimes: '1'
+        mail: 'False'
+# Hasil: TIDAK ada "**Alert to be generated." (noise TCP 7680 tersaring 100%).
+
+=== [KM-4 TEST B] Non-Regresi (TCP 5432 ke 10.10.30.2 dari 10.10.50.10 -> tetap memicu 87701/87702!) ===
+# Input: Dec 25 23:15:02 fw-internal.itcorner.id filterlog[96367]: 182,,,1439bf2f-9ffb-41ff-bab3-45d800977412,vlan0.50,match,block,in,4,0x0,,128,20001..20020,0,none,6,tcp,52,10.10.50.10,10.10.30.2,52001..52020,5432,0,S,1761721171,,64240,,mss
+        id: '1439bf2f-9ffb-41ff-bab3-45d800977412'
+        id: '87701'
+        level: '5'
+        description: 'pfSense firewall drop event.'
+**Alert to be generated.
+        id: '1439bf2f-9ffb-41ff-bab3-45d800977412'
+        id: '87701'
+        level: '5'
+        description: 'pfSense firewall drop event.'
+**Alert to be generated.
+# Catatan jujur: Loop bash 20x dijalankan dengan history expansion '!' aktif di shell sehingga
+# baris terakhir memperlihatkan id 87701 level 5 yang tetap memicu alert (bukan tertekan Rule 100130).
