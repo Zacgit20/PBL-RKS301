@@ -1,0 +1,87 @@
+{
+  "100113": {
+    "timestamp": "2026-12-23T23:43:41.536+0700",
+    "agent": "honeypot-sensor",
+    "location": "/opt/itcorner-honeypot/logs/cowrie/cowrie.json",
+    "rule": {
+      "id": "100113",
+      "level": 12,
+      "description": "ITCorner Honeypot (Cowrie): Post-Login Command Executed in Decoy Shell (10.10.10.3)",
+      "mitre": {
+        "technique": ["Unix Shell"],
+        "id": ["T1059.004"],
+        "tactic": ["Execution"]
+      }
+    },
+    "src_ip": "10.10.60.2",
+    "full_log": "{\"session\":\"3fc3c893f382\",\"protocol\":\"ssh\",\"src_ip\":\"10.10.60.2\",\"src_port\":36090,\"dst_ip\":\"172.18.0.3\",\"dst_port\":2222,\"input\":\"exit\",\"eventid\":\"cowrie.command.input\",\"sensor\":\"itcorner-honeypot-cowrie\",\"uuid\":\"37664bae-f7b9-11f1-ac2f-567e1d503a25\",\"timestamp\":\"2026-12-23T16:43:41.540437Z\",\"message\":\"CMD: exit\"}"
+  },
+  "100112": {
+    "timestamp": "2026-12-23T23:42:51.383+0700",
+    "agent": "honeypot-sensor",
+    "location": "/opt/itcorner-honeypot/logs/cowrie/cowrie.json",
+    "rule": {
+      "id": "100112",
+      "level": 12,
+      "description": "ITCorner Honeypot (Cowrie): Attacker Logged Into Decoy SSH/Telnet Shell (10.10.10.3)",
+      "mitre": {
+        "technique": ["Valid Accounts"],
+        "id": ["T1078"],
+        "tactic": ["Defense Evasion", "Persistence", "Privilege Escalation", "Initial Access"]
+      }
+    },
+    "src_ip": "10.10.60.2",
+    "full_log": "{\"session\":\"3fc3c893f382\",\"protocol\":\"ssh\",\"src_ip\":\"10.10.60.2\",\"src_port\":36090,\"dst_ip\":\"172.18.0.3\",\"dst_port\":2222,\"username\":\"root\",\"password\":\"admin123\",\"eventid\":\"cowrie.login.success\",\"sensor\":\"itcorner-honeypot-cowrie\",\"uuid\":\"37664bae-f7b9-11f1-ac2f-567e1d503a25\",\"timestamp\":\"2026-12-23T16:42:25.849962Z\",\"message\":\"login attempt [root/admin123] succeeded\"}"
+  },
+  "100111": {
+    "timestamp": "2026-12-23T23:42:51.381+0700",
+    "agent": "honeypot-sensor",
+    "location": "/opt/itcorner-honeypot/logs/cowrie/cowrie.json",
+    "rule": {
+      "id": "100111",
+      "level": 10,
+      "description": "ITCorner Honeypot (Cowrie): SSH/Telnet Failed Login Attempt on DMZ Sensor (10.10.10.3)",
+      "mitre": {
+        "technique": ["Password Guessing"],
+        "id": ["T1110.001"],
+        "tactic": ["Credential Access"]
+      }
+    },
+    "src_ip": "10.10.60.2",
+    "full_log": "{\"session\":\"3fc3c893f382\",\"protocol\":\"ssh\",\"src_ip\":\"10.10.60.2\",\"src_port\":36090,\"dst_ip\":\"172.18.0.3\",\"dst_port\":2222,\"username\":\"root\",\"password\":\"123456\",\"eventid\":\"cowrie.login.failed\",\"sensor\":\"itcorner-honeypot-cowrie\",\"uuid\":\"37664bae-f7b9-11f1-ac2f-567e1d503a25\",\"timestamp\":\"2026-12-23T16:42:19.456800Z\",\"message\":\"login attempt [root/123456] failed\"}"
+  },
+  "100104": {
+    "timestamp": "2026-12-23T23:02:48.900+0700",
+    "agent": "web-server",
+    "location": "/var/log/bunkerweb/access.log",
+    "rule": {
+      "id": "100104",
+      "level": 10,
+      "description": "ITCorner SOC: Unauthorized Access to /admin Directory Detected (HTTP 403 Forbidden)",
+      "mitre": {
+        "technique": ["Abuse Elevation Control Mechanism"],
+        "id": ["T1548"],
+        "tactic": ["Privilege Escalation", "Defense Evasion"]
+      }
+    },
+    "src_ip": "10.10.10.2",
+    "full_log": "10.10.10.2 10.10.10.2 - e42836d7dc0fe9a558f2c3a73588ed17 - [23/Dec/2026:23:02:47 +0700] \"GET /admin HTTP/2.0\" 403 39124 \"-\" \"curl/8.5.0\""
+  },
+  "100101": {
+    "timestamp": "2026-12-23T13:48:28.600+0700",
+    "agent": "web-server",
+    "location": "/var/log/bunkerweb/error.log",
+    "rule": {
+      "id": "100101",
+      "level": 10,
+      "description": "ITCorner SOC: SQL Injection or XSS Detected by ModSecurity WAF on Search / Review Endpoint",
+      "mitre": {
+        "technique": ["Exploit Public-Facing Application", "JavaScript"],
+        "id": ["T1190", "T1059.007"],
+        "tactic": ["Initial Access", "Execution"]
+      }
+    },
+    "src_ip": "10.10.10.1",
+    "full_log": "2026/12/23 13:48:27 [error] 1866#1866: *26753 [client 10.10.10.1] ModSecurity: Access denied with code 403 (phase 2). Matched \"Operator `Ge' with parameter `5' against variable `TX:BLOCKING_INBOUND_ANOMALY_SCORE' (Value: `20' ) [file \"/usr/share/bunkerweb/core/modsecurity/files/coreruleset-v4/rules/REQUEST-949-BLOCKING-EVALUATION.conf\"] [line \"222\"] [id \"949110\"] [rev \"\"] [msg \"\"] [data \"\"] [severity \"0\"] [ver \"OWASP_CRS/4.30.0\"] [maturity \"0\"] [accuracy \"0\"] [tag \"anomaly-evaluation\"] [tag \"OWASP_CRS\"] [hostname \"10.10.10.2\"] [uri \"/search\"] [unique_id \"179800850735.108654\"] [ref \"\"], client: 10.10.10.1, server: itcorner.id, request: \"GET /search?q=%3Cscript%3Ealert(1)%3C/script%3E HTTP/2.0\", host: \"10.10.10.2\""
+  }
+}

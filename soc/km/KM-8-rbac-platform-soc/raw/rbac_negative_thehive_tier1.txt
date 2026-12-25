@@ -1,0 +1,45 @@
+# Bukti Uji RBAC Positif & Negatif — TheHive 5 Community Edition
+# Timestamp (ISO 8601 WIB): 2026-12-25T20:56:18+0700 (Date header: Fri, 25 Dec 2026 13:56:18 GMT)
+# Host: soc-ir (10.10.40.3:9000)
+# Platform: TheHive 5.4.11-1 Community Edition
+# Organisasi: ITCorner-SOC
+# Keterangan: Nilai Set-Cookie JWT disanitasi (<REDACTED>); kredensial tidak dicantumkan.
+
+=== [T1] POSITIF Tier 1 (alan@itcorner.id / read-only) baca daftar Case (harus HTTP 200) ===
+HTTP/1.1 200 OK
+trace-id: 84e84d9b4ab183d0
+Set-Cookie: THEHIVE-SESSION=<REDACTED>; SameSite=Lax; Path=/; HTTPOnly
+Request-Time: 182
+Date: Fri, 25 Dec 2026 13:56:18 GMT
+Transfer-Encoding: chunked
+Content-Type: application/json
+
+[Payload JSON array 4 Case (#1, #2, #3, #4) disimpan utuh & terformat rapi di:
+ ../../KM-4-triase-tiket-dan-fp-tuning/raw/thehive_cases_1_to_4.json]
+
+=== [T2] NEGATIF Tier 1 (alan@itcorner.id / read-only) coba buat Case baru (harus HTTP 403) ===
+HTTP/1.1 403 Forbidden
+trace-id: 9d739bc3108139a4
+Request-Time: 164
+Date: Fri, 25 Dec 2026 13:56:18 GMT
+Content-Type: application/json
+Content-Length: 175
+
+{"type":"AuthorizationError","message":"You are not authorized to [Create case] POST /api/v1/case, you don't have the permission manageCase/create. Your account is read-only"}
+
+=== [T3] NEGATIF Tier 2 (arsyika@itcorner.id / analyst) coba buat user baru (harus HTTP 403) ===
+HTTP/1.1 403 Forbidden
+trace-id: a38df2e02219091d
+Request-Time: 135
+Date: Fri, 25 Dec 2026 13:56:18 GMT
+Content-Type: application/json
+Content-Length: 142
+
+{"type":"AuthorizationError","message":"You are not authorized to [Create User] POST /api/v1/user, you don't have the permission manageUser."}
+
+=== [T4] VERIFIKASI Daftar Users TheHive 5 (ITCorner-SOC) ===
+- arsyika@itcorner.id      | type=Normal   | name=Nur Arsyika Juana      | profile=analyst
+- analyst@itcorner.id      | type=Normal   | name=Analyst                | profile=org-admin
+- wazuh-api@itcorner.id    | type=Service  | name=Wazuh API              | profile=org-admin
+- alan@itcorner.id         | type=Normal   | name=Alan Fabrian           | profile=read-only
+- laila@itcorner.id        | type=Normal   | name=Laila Rezky            | profile=read-only

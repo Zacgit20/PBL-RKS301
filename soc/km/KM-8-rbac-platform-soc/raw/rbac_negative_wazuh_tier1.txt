@@ -1,0 +1,57 @@
+# Bukti Uji RBAC Positif & Negatif — Wazuh Indexer / OpenSearch Security
+# Timestamp (ISO 8601 WIB): 2026-12-25T20:42:00+0700
+# Host: soc-siem (10.10.40.2)
+# Platform: Wazuh Indexer / OpenSearch Security 4.9.2
+# Akun Uji: alan (backend_roles: [soc_tier1], security_roles: [own_index, kibana_read_only, soc_tier1])
+# Keterangan: Kredensial tidak dicantumkan (input interaktif via read -s).
+
+=== [W1] POSITIF Tier 1 (alan) baca jumlah alert (harus HTTP 200) ===
+HTTP/1.1 200 OK
+content-type: application/json; charset=UTF-8
+content-length: 78
+
+{"count":777937,"_shards":{"total":60,"successful":59,"skipped":0,"failed":0}}
+
+=== [W2] NEGATIF Tier 1 (alan) akses Security Users API (harus HTTP 403) ===
+HTTP/1.1 403 Forbidden
+content-type: application/json; charset=UTF-8
+content-length: 234
+
+{"status":"FORBIDDEN","message":"No permission to access REST API: User alan with Security roles [own_index, kibana_read_only, soc_tier1] does not have any role privileged for admin access. No client TLS certificate found in request"}
+
+=== [W3] NEGATIF Tier 1 (alan) coba DELETE indeks alert (harus HTTP 403) ===
+HTTP/1.1 403 Forbidden
+content-type: application/json; charset=UTF-8
+content-length: 343
+
+{"error":{"root_cause":[{"type":"security_exception","reason":"no permissions for [indices:admin/delete] and User [name=alan, backend_roles=[soc_tier1], requestedTenant=null]"}],"type":"security_exception","reason":"no permissions for [indices:admin/delete] and User [name=alan, backend_roles=[soc_tier1], requestedTenant=null]"},"status":403}
+
+=== [W4] NEGATIF Tier 1 (alan) coba DELETE ISM policy (harus HTTP 403) ===
+HTTP/1.1 403 Forbidden
+content-type: application/json; charset=UTF-8
+content-length: 387
+
+{"error":{"root_cause":[{"type":"security_exception","reason":"no permissions for [cluster:admin/opendistro/ism/policy/delete] and User [name=alan, backend_roles=[soc_tier1], requestedTenant=null]"}],"type":"security_exception","reason":"no permissions for [cluster:admin/opendistro/ism/policy/delete] and User [name=alan, backend_roles=[soc_tier1], requestedTenant=null]"},"status":403}
+
+=== [W5] VERIFIKASI Akhir Role Mappings Tim SOC ===
+- soc_tier1          | users=['alan', 'laila'] | backend_roles=['soc_tier1']
+- soc_tier2          | users=['arsyika'] | backend_roles=['soc_tier2']
+- soc_tier3          | users=['man-danish', 'zacky'] | backend_roles=['soc_tier3']
+- kibana_read_only   | users=['alan', 'laila'] | backend_roles=['kibana_read_only']
+- kibana_user        | users=['arsyika', 'man-danish', 'zacky'] | backend_roles=['kibanauser']
+- all_access         | users=[] | backend_roles=['admin']
+
+=== [W6] VERIFIKASI Ulang Pasca-Penyesuaian UI & backend_roles (2026-12-25T21:25:00+0700) ===
+# Perubahan:
+# - PATCH /internalusers/laila      -> backend_roles: ["soc_tier1"]
+# - PATCH /internalusers/arsyika    -> backend_roles: ["soc_tier2"]
+# - PATCH /internalusers/man-danish -> backend_roles: ["admin","soc_tier3"]
+# - PATCH /internalusers/zacky      -> backend_roles: ["admin","soc_tier3"]
+# - alan & laila dipindahkan dari kibana_read_only ke kibana_user agar route /app/wz-home
+#   Wazuh Dashboard 4.9.2 terbuka normal (sebelumnya Application Not Found),
+#   sementara izin data & tenant tetap terkunci read-only oleh role soc_tier1.
+
+W1 (baca alert)    : 200
+W2 (Security API)  : 403
+W3 (DELETE index)  : 403
+W4 (DELETE ISM)    : 403

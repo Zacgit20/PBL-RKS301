@@ -1,0 +1,42 @@
+[
+  {
+    "id": "query:Q1-login-gagal-semua-host",
+    "title": "Q1-login-gagal-semua-host",
+    "query": {
+      "query": "rule.groups: (\"authentication_failed\" or \"authentication_failures\" or \"invalid_login\") or data.win.system.eventID: \"4625\" or rule.id: (\"5710\" or \"5716\" or \"5760\" or \"100102\" or \"100111\")",
+      "language": "kuery"
+    }
+  },
+  {
+    "id": "query:Q2-perubahan-akun-grup-dc",
+    "title": "Q2-perubahan-akun-grup-dc",
+    "query": {
+      "query": "agent.name: \"win-server\" and data.win.system.eventID: (\"4720\" or \"4722\" or \"4725\" or \"4726\" or \"4728\" or \"4729\" or \"4732\" or \"4733\" or \"4756\")",
+      "language": "kuery"
+    }
+  },
+  {
+    "id": "query:Q3-web-4xx-5xx-srv-web",
+    "title": "Q3-web-4xx-5xx-srv-web",
+    "query": {
+      "query": "agent.name: \"web-server\" and rule.groups: \"web\" and data.id: (\"400\" or \"401\" or \"403\" or \"404\" or \"405\" or \"429\" or \"500\" or \"502\" or \"503\" or \"504\")",
+      "language": "kuery"
+    }
+  },
+  {
+    "id": "query:Q4-lalu-lintas-ditolak-fw-core",
+    "title": "Q4-lalu-lintas-ditolak-fw-core",
+    "query": {
+      "query": "decoder.name: \"pf\" or rule.groups: \"firewall\" or agent.name: \"fw-core\" or full_log: \"filterlog\"",
+      "language": "kuery"
+    }
+  },
+  {
+    "id": "query:Q5-multi-sumber-log",
+    "title": "Q5-multi-sumber-log",
+    "query": {
+      "query": "agent.name: (\"win-server\" or \"ubuntu-client\" or \"web-server\" or \"database-server\" or \"management-server\") or decoder.name: \"pf\"",
+      "language": "kuery"
+    }
+  }
+]

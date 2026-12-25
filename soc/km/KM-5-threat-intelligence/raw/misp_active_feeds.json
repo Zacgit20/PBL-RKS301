@@ -1,0 +1,38 @@
+[
+  {
+    "id": 1,
+    "name": "CIRCL OSINT Feed",
+    "provider": "CIRCL",
+    "source_format": "misp",
+    "enabled": 1,
+    "caching_enabled": 0,
+    "url": "https://www.circl.lu/doc/misp/feed-osint"
+  },
+  {
+    "id": 2,
+    "name": "The Botvrij.eu Data",
+    "provider": "Botvrij.eu",
+    "source_format": "misp",
+    "enabled": 1,
+    "caching_enabled": 1,
+    "url": "https://www.botvrij.eu/data/feed-osint"
+  },
+  {
+    "id": 3,
+    "name": "ELLIO: IP Feed (Community version)",
+    "provider": "ellio.tech",
+    "source_format": "freetext",
+    "enabled": 1,
+    "caching_enabled": 1,
+    "url": "https://cdn.ellio.tech/community-feed"
+  },
+  {
+    "id": 4,
+    "name": "blockrules of rules.emergingthreats.net",
+    "provider": "rules.emergingthreats.net",
+    "source_format": "csv",
+    "enabled": 1,
+    "caching_enabled": 1,
+    "url": "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
+  }
+]
