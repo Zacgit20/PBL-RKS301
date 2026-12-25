@@ -14,11 +14,11 @@
 | **KM-1** | Segmentasi jaringan & sumber log | `10%` | **95%** | Sebagian (topologi baru siap) | [`KM-1-segmentasi-dan-sumber-log/`](KM-1-segmentasi-dan-sumber-log/) |
 | **KM-2** | Pengumpulan log terpusat, NTP `<= 2s`, retensi `>= 7` hari | `12%` | **50%** | Menunggu raw bukti | [`KM-2-pengumpulan-log-terpusat/`](KM-2-pengumpulan-log-terpusat/) |
 | **KM-3** | Deteksi insiden (custom rules, uji positif/negatif) | `20%` | **85%** | **2 raw JSON + 3 screenshot** | [`KM-3-deteksi-insiden/`](KM-3-deteksi-insiden/) |
-| **KM-4** | Triase alert, 3 tiket TheHive, & `>= 1` False Positive tuning | `12%` | **95%** | Terdokumentasi (PR #14) | [`KM-4-triase-tiket-dan-fp-tuning/`](KM-4-triase-tiket-dan-fp-tuning/) |
+| **KM-4** | Triase alert, 3 tiket TheHive, & `>= 1` False Positive tuning | `12%` | **95%** | Terdokumentasi (PR #14) + **raw JSON Cases `#1–#4`** | [`KM-4-triase-tiket-dan-fp-tuning/`](KM-4-triase-tiket-dan-fp-tuning/) |
 | **KM-5** | Threat Intelligence (feed aktif + enrichment + hunting) | `10%` | **70%** | Sebagian (Event `#486`) | [`KM-5-threat-intelligence/`](KM-5-threat-intelligence/) |
 | **KM-6** | Respons insiden (2 runbook, auto-response, 1 PIR) | `15%` | **85%** | Terdokumentasi (PR #14) | [`KM-6-respons-insiden/`](KM-6-respons-insiden/) |
 | **KM-7** | Notifikasi tersaring & Dashboard `>= 4` metrik SOC | `8%` | **75%** | **1 screenshot Telegram** | [`KM-7-notifikasi-dan-visualisasi/`](KM-7-notifikasi-dan-visualisasi/) |
-| **KM-8** | RBAC platform SOC (`>= 3` peran + uji akses negatif) | `8%` | **0–15%** | **Prioritas #1 (belum)** | [`KM-8-rbac-platform-soc/`](KM-8-rbac-platform-soc/) |
+| **KM-8** | RBAC platform SOC (`>= 3` peran + uji akses negatif) | `8%` | **100%** | **LENGKAP (2 raw HTTP logs + 6 screenshot)** | [`KM-8-rbac-platform-soc/`](KM-8-rbac-platform-soc/) |
 | **Logbook** | Kejujuran pelaporan & logbook mingguan | `5%` | Cek tim | Di Laporan Akhir | — |
 
 ---
