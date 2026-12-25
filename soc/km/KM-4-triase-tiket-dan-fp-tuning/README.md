@@ -14,8 +14,10 @@
   - **`Rule 100132`:** Pengecualian `/etc/cups/subscriptions.conf` dari FIM kritis `Rule 100107`.
 
 - **Raw Export JSON Cases `#1–#4` (TheHive 5 `POST /api/v1/query` `listCase`, `2026-12-25T20:56:18+0700`):** [`raw/thehive_cases_1_to_4.json`](raw/thehive_cases_1_to_4.json) — memuat metadata SLA (`timeToDetect`, `timeToTriage`, `timeToResolve`, `handlingDuration`), assignee, status `Closed`/`TruePositive`, dan *raw log embedded* tiap insiden.
+- **Screenshot Case `#2` (TheHive 5 — General & SLA `33m 43s`):** [`screenshots/thehive_case_2_web_attack_general.png`](screenshots/thehive_case_2_web_attack_general.png)
 
 ## Sisa Bukti yang Perlu Dilampirkan
-- [ ] Screenshot **Cases `#2`, `#3`, `#4`** di TheHive 5 (menampilkan assignee, tenggat, riwayat tasks, & time metrics).
+- [x] Screenshot **Case `#2`** di TheHive 5 (`screenshots/thehive_case_2_web_attack_general.png`).
+- [ ] Screenshot **Cases `#3` & `#4`** di TheHive 5 (menampilkan assignee, tenggat, riwayat tasks, & time metrics).
 - [ ] Raw log `wazuh-logtest` *before/after* & non-regresi `Rule 100130` di `raw/`.
 - [x] Raw JSON ekspor **Cases `#1–#4`** dari TheHive 5 API (`raw/thehive_cases_1_to_4.json`).
