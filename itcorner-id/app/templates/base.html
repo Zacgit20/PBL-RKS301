@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+{% from "partials/_avatar.html" import render_avatar %}
 <html lang="id" class="scroll-smooth">
 <head>
     <meta charset="UTF-8">
@@ -59,9 +60,7 @@
                     {% endif %}
                     <!-- Link ke Profil User / Admin -->
                         <a href="{{ url_for('customer.profile') }}" class="flex items-center gap-2 text-slate-700 hover:text-blue-600 font-semibold text-sm transition">
-                            <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
-                            </svg>
+                            {{ render_avatar(session.get('user_name', 'Akun'), current_user_profile_photo, 'w-7 h-7 text-xs') }}
                             <span>Akun saya</span>
                         </a>
                     {% else %}

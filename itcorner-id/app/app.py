@@ -60,6 +60,14 @@ app.config["PRODUCT_UPLOAD_FOLDER"] = os.path.join(
 
 os.makedirs(app.config["PRODUCT_UPLOAD_FOLDER"], exist_ok=True)
 
+app.config["PROFILE_UPLOAD_FOLDER"] = os.path.join(
+    app.root_path,
+    "static",
+    "uploads",
+    "profiles"
+)
+os.makedirs(app.config["PROFILE_UPLOAD_FOLDER"], exist_ok=True)
+
 # Penyimpanan privat bukti pembayaran (tidak berada di static).
 app.config["PAYMENT_PROOF_UPLOAD_FOLDER"] = os.path.join(
     os.path.dirname(app.root_path),

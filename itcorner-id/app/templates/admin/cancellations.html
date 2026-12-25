@@ -6,39 +6,12 @@
     <title>Permintaan Pembatalan - ITCorner.id Admin</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-50 text-slate-800 flex min-h-screen font-sans">
+<body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
-    <!-- SIDEBAR KIRI -->
-    <aside class="w-64 bg-slate-900 text-white p-6 flex flex-col justify-between flex-shrink-0 min-h-screen">
-        <div>
-            <div class="flex items-center gap-2 mb-6">
-                <a href="{{ url_for('main.home') }}" class="font-bold text-xl tracking-tight text-white hover:text-blue-400 transition">ITCorner.id</a>
-            </div>
-
-            <div class="inline-block bg-blue-600 text-xs font-bold px-2.5 py-1 rounded mb-6 uppercase tracking-wider">
-                RUANG ADMIN
-            </div>
-
-            <nav class="space-y-4 text-sm font-medium">
-                <a href="{{ url_for('admin.admin_dashboard') }}" class="block text-slate-400 hover:text-white transition">Ringkasan</a>
-                <a href="{{ url_for('admin.admin_products') }}" class="block text-slate-400 hover:text-white transition">Produk</a>
-                <a href="{{ url_for('admin.admin_users') }}" class="block text-slate-400 hover:text-white transition">Akun</a>
-                <a href="{{ url_for('admin.admin_payments') }}" class="block text-slate-400 hover:text-white transition">Approval pembayaran</a>
-                <a href="{{ url_for('admin.admin_cancellations') }}" class="block text-blue-400 font-semibold">● Pembatalan</a>
-                <a href="{{ url_for('admin.admin_reports') }}" class="block text-slate-400 hover:text-white transition">Laporan</a>
-                <a href="{{ url_for('admin.admin_activation_requests') }}" class="block text-slate-400 hover:text-white transition">Aktivasi Akun</a>
-            </nav>
-        </div>
-
-        <div class="text-xs text-slate-500 space-y-1 pt-6 border-t border-slate-800">
-            <p class="font-bold text-slate-400 uppercase tracking-wider">RUANG KERJA TOKO</p>
-            <p>ITCorner.id • Jakarta</p>
-            <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline">← Lihat Toko (Pelanggan)</a>
-        </div>
-    </aside>
+    {% with active_page='cancellations' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
-    <main class="flex-1 p-8 overflow-y-auto">
+    <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-y-auto">
         <header class="flex justify-between items-center mb-6">
             <div class="text-xs text-slate-400 font-medium">
                 Manajemen toko / <span class="text-slate-700">Permintaan pembatalan</span>
@@ -58,24 +31,7 @@
             </span>
         </div>
 
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% if messages %}
-                <div class="space-y-2 mb-6">
-                    {% for category, message in messages %}
-                        <div class="px-4 py-3 rounded-xl text-xs font-medium border
-                            {% if category == 'success' %}
-                                bg-emerald-50 text-emerald-700 border-emerald-200
-                            {% elif category == 'warning' %}
-                                bg-amber-50 text-amber-700 border-amber-200
-                            {% else %}
-                                bg-rose-50 text-rose-700 border-rose-200
-                            {% endif %}">
-                            {{ message }}
-                        </div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
+        {% include "partials/flash_messages.html" %}
 
         <!-- FILTER & SEARCH -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm mb-8">

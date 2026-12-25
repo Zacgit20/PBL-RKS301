@@ -868,7 +868,7 @@ def checkout():
 
     if user is None or user.status != 'Aktif':
         session.clear()
-        flash("Sesi akun tidak valid atau akun tidak aktif. Silakan login kembali.", "warning")
+        flash("Sesi tidak valid. Silakan login kembali.", "warning")
         return redirect(url_for('auth.login'))
 
     # Ambil dan validasi catatan opsional untuk penjual.
@@ -1105,7 +1105,7 @@ def checkout():
             order_id or "-",
             request.remote_addr
         )
-        flash("Checkout gagal diproses. Silakan coba kembali.", "danger")
+        flash("Checkout gagal diproses.", "danger")
         return redirect(url_for('customer.checkout'))
 
     # Bersihkan hanya sumber checkout yang berhasil diproses.
@@ -1145,7 +1145,7 @@ def checkout():
                 db.session.commit()
 
             flash(
-                "Pesanan berhasil dibuat. Silakan selesaikan pembayaran melalui Midtrans Snap.",
+                "Pesanan dibuat. Lanjutkan pembayaran di Midtrans Snap.",
                 "success"
             )
             return redirect(
@@ -1160,7 +1160,7 @@ def checkout():
             )
             return redirect(url_for("customer.order_detail", order_id=order_id))
 
-    flash("Pesanan berhasil dibuat. Silakan lanjutkan proses pembayaran.", "success")
+    flash("Pesanan dibuat. Silakan lanjutkan pembayaran.", "success")
     return redirect(url_for('customer.orders'))
 
 @customer_bp.route(
@@ -1307,7 +1307,7 @@ def upload_payment_proof(order_id):
             request.remote_addr
         )
 
-        flash("Bukti transfer berhasil diunggah dan menunggu pemeriksaan admin.", "success")
+        flash("Bukti transfer diunggah dan menunggu verifikasi admin.", "success")
 
     except (UnidentifiedImageError, OSError, ValueError) as error:
         db.session.rollback()
@@ -1336,7 +1336,7 @@ def upload_payment_proof(order_id):
             order.id,
             request.remote_addr
         )
-        flash("Bukti transfer gagal disimpan. Silakan coba kembali.", "danger")
+        flash("Bukti transfer gagal disimpan.", "danger")
 
     return redirect(url_for('customer.order_detail', order_id=order.id))
 
@@ -1516,18 +1516,108 @@ def profile():
 
             session['user_name'] = user.name
 
-            flash('Informasi profil berhasil diperbarui.', 'success')
+            flash('Profil berhasil diperbarui.', 'success')
 
         except Exception:
             db.session.rollback()
             flash(
-                'Perubahan profil gagal disimpan. Silakan coba kembali.',
+                'Profil gagal diperbarui.',
                 'error'
             )
 
         return redirect(url_for('customer.profile'))
 
     return render_template('profile.html', user=user)
+
+
+def _get_profile_upload_folder():
+    return current_app.config.get("PROFILE_UPLOAD_FOLDER") or os.path.join(
+        current_app.root_path,
+        "static",
+        "uploads",
+        "profiles",
+    )
+
+
+def _get_authenticated_active_user():
+    user_id = session.get('user_id')
+    if not user_id:
+        return None
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        session.clear()
+        return None
+    user = db.session.get(User, user_id)
+    if not user or user.status != 'Aktif':
+        session.clear()
+        return None
+    return user
+
+
+@customer_bp.route('/profile/photo', methods=['POST'])
+def upload_profile_photo():
+    """Mengunggah atau mengganti foto profil pengguna (Admin & Pelanggan)."""
+    from app.utils.profile_photo import (
+        delete_profile_image_file,
+        process_profile_image,
+    )
+
+    user = _get_authenticated_active_user()
+    if not user:
+        return redirect(url_for('auth.login'))
+
+    upload_folder = _get_profile_upload_folder()
+    photo_file = request.files.get('profile_photo')
+    old_photo = user.profile_photo
+
+    try:
+        new_rel_path = process_profile_image(photo_file, upload_folder)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('customer.profile'))
+
+    try:
+        user.profile_photo = new_rel_path
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        delete_profile_image_file(new_rel_path, upload_folder)
+        flash('Foto profil gagal disimpan.', 'error')
+        return redirect(url_for('customer.profile'))
+
+    if old_photo and old_photo != new_rel_path:
+        delete_profile_image_file(old_photo, upload_folder)
+
+    flash('Foto profil berhasil diperbarui.', 'success')
+    return redirect(url_for('customer.profile'))
+
+
+@customer_bp.route('/profile/photo/delete', methods=['POST'])
+def delete_profile_photo():
+    """Menghapus foto profil pengguna dan kembali ke avatar inisial."""
+    from app.utils.profile_photo import delete_profile_image_file
+
+    user = _get_authenticated_active_user()
+    if not user:
+        return redirect(url_for('auth.login'))
+
+    old_photo = user.profile_photo
+    if not old_photo:
+        flash('Tidak ada foto profil untuk dihapus.', 'info')
+        return redirect(url_for('customer.profile'))
+
+    try:
+        user.profile_photo = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        flash('Foto profil gagal dihapus.', 'error')
+        return redirect(url_for('customer.profile'))
+
+    delete_profile_image_file(old_photo, _get_profile_upload_folder())
+    flash('Foto profil berhasil dihapus.', 'success')
+    return redirect(url_for('customer.profile'))
 
 
 @customer_bp.app_context_processor
@@ -1664,11 +1754,11 @@ def addresses():
                 _address_set_default(user.id, address.id)
 
             address_db.session.commit()
-            flash("Alamat pengiriman berhasil ditambahkan.", "success")
+            flash("Alamat berhasil ditambahkan.", "success")
 
         except Exception:
             address_db.session.rollback()
-            flash("Alamat gagal disimpan. Silakan coba kembali.", "danger")
+            flash("Alamat gagal disimpan.", "danger")
 
         return redirect(url_for("customer.addresses"))
 
@@ -1714,11 +1804,11 @@ def edit_address(address_id):
                 _address_set_default(user.id, address.id)
 
             address_db.session.commit()
-            flash("Alamat pengiriman berhasil diperbarui.", "success")
+            flash("Alamat berhasil diperbarui.", "success")
 
         except Exception:
             address_db.session.rollback()
-            flash("Alamat gagal diperbarui. Silakan coba kembali.", "danger")
+            flash("Alamat gagal diperbarui.", "danger")
 
         return redirect(url_for("customer.addresses"))
 
@@ -1752,11 +1842,11 @@ def delete_address(address_id):
     try:
         address_db.session.delete(address)
         address_db.session.commit()
-        flash("Alamat pengiriman berhasil dihapus.", "success")
+        flash("Alamat berhasil dihapus.", "success")
 
     except Exception:
         address_db.session.rollback()
-        flash("Alamat gagal dihapus. Silakan coba kembali.", "danger")
+        flash("Alamat gagal dihapus.", "danger")
 
     return redirect(url_for("customer.addresses"))
 
@@ -1776,7 +1866,7 @@ def set_default_address(address_id):
     try:
         _address_set_default(user.id, address.id)
         address_db.session.commit()
-        flash("Alamat utama berhasil diperbarui.", "success")
+        flash("Alamat utama diperbarui.", "success")
 
     except Exception:
         address_db.session.rollback()
@@ -2061,7 +2151,7 @@ def cancel_order(order_id):
             order_id,
             request.remote_addr
         )
-        flash("Permintaan pembatalan gagal diproses. Silakan coba kembali.", "danger")
+        flash("Permintaan pembatalan gagal diproses.", "danger")
 
     return redirect(url_for('customer.order_detail', order_id=order_id))
 

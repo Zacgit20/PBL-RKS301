@@ -2,7 +2,10 @@
     {% if messages %}
         <div class="space-y-2 mb-4" data-flash-container="true">
             {% for category, message in messages %}
-                <div role="alert" class="px-4 py-3 rounded-xl text-xs sm:text-sm font-medium border
+                <div role="alert"
+                     data-flash-alert="true"
+                     {% if category == 'success' %}data-auto-dismiss="true"{% endif %}
+                     class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-xs sm:text-sm font-medium border transition-opacity duration-300
                     {% if category == 'success' %}
                         bg-emerald-50 text-emerald-700 border-emerald-200
                     {% elif category == 'warning' %}
@@ -12,9 +15,26 @@
                     {% else %}
                         bg-blue-50 text-blue-700 border-blue-200
                     {% endif %}">
-                    {{ message }}
+                    <span>{{ message }}</span>
+                    <button type="button"
+                            onclick="this.closest('[data-flash-alert]').remove()"
+                            class="flex-shrink-0 opacity-60 hover:opacity-100 leading-none text-base font-bold px-1"
+                            aria-label="Tutup notifikasi">&times;</button>
                 </div>
             {% endfor %}
         </div>
+        <script>
+            (function () {
+                const autoDismissAlerts = document.querySelectorAll('[data-flash-alert="true"][data-auto-dismiss="true"]');
+                autoDismissAlerts.forEach(function (el) {
+                    setTimeout(function () {
+                        el.classList.add('opacity-0');
+                        setTimeout(function () {
+                            if (el && el.parentNode) el.remove();
+                        }, 300);
+                    }, 3000);
+                });
+            })();
+        </script>
     {% endif %}
 {% endwith %}
