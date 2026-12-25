@@ -11,7 +11,7 @@
 
 | Kode | Kemampuan | Bobot | Status Lab | Status Bukti Repo | Folder |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **KM-1** | Segmentasi jaringan & sumber log | `10%` | **95%** | Sebagian (topologi baru siap) | [`KM-1-segmentasi-dan-sumber-log/`](KM-1-segmentasi-dan-sumber-log/) |
+| **KM-1** | Segmentasi jaringan & sumber log | `10%` | **100%** | **LENGKAP (2 raw JSON + 3 screenshot)** | [`KM-1-segmentasi-dan-sumber-log/`](KM-1-segmentasi-dan-sumber-log/) |
 | **KM-2** | Pengumpulan log terpusat, NTP `<= 2s`, retensi `>= 7` hari | `12%` | **100%** | **LENGKAP (5 raw files + 3 screenshot)** | [`KM-2-pengumpulan-log-terpusat/`](KM-2-pengumpulan-log-terpusat/) |
 | **KM-3** | Deteksi insiden (custom rules, uji positif/negatif) | `20%` | **85%** | **2 raw JSON + 3 screenshot** | [`KM-3-deteksi-insiden/`](KM-3-deteksi-insiden/) |
 | **KM-4** | Triase alert, 3 tiket TheHive, & `>= 1` False Positive tuning | `12%` | **95%** | Terdokumentasi (PR #14) + **raw JSON Cases `#1–#4` + 1 screenshot Case `#2`** | [`KM-4-triase-tiket-dan-fp-tuning/`](KM-4-triase-tiket-dan-fp-tuning/) |
@@ -43,8 +43,8 @@ Pelanggaran salah satu butir di bawah menyebabkan laporan/milestone dikembalikan
 | :--- | :--- | :--- | :--- |
 | SIEM / Manajemen Log | Wazuh (Manager, Indexer, Dashboard) | `4.9.2` | `soc-siem` (`10.10.40.2`) |
 | Visualisasi & Hunting | OpenSearch Dashboards (Wazuh Dashboard) | `4.9.2` bundle | `soc-siem` (`10.10.40.2`) |
-| Deteksi Intrusi Jaringan (NIDS/NIPS) | Suricata (OPNsense plugin) | OPNsense pkg *(isi versi persis via `suricata -V`)* | `fw-edge` (`10.10.1.1`) & `fw-internal` (`10.10.1.2`) |
-| Firewall & Segmentasi | OPNsense (FreeBSD) | `24.x/26.x` *(isi versi persis dari GUI)* | `fw-edge` (`10.10.1.1`) & `fw-internal` (`10.10.1.2`) |
+| Deteksi Intrusi Jaringan (NIDS/NIPS) | Suricata (OPNsense plugin) | `8.0.7 RELEASE` (`fw-edge`) / `8.0.6 RELEASE` (`fw-internal`) | `fw-edge` (`10.10.1.1`) & `fw-internal` (`10.10.1.2`) |
+| Firewall & Segmentasi | OPNsense (FreeBSD) | `26.7.7 (amd64)` (`fw-edge`) / `26.7 (amd64)` (`fw-internal`) | `fw-edge` (`10.10.1.1`) & `fw-internal` (`10.10.1.2`) |
 | Case Management / IR | TheHive | `5.4.11-1` (`localfs`) | `soc-ir` (`10.10.40.3:9000`) |
 | Enrichment & Automation | Cortex | `3.1.1-1` | `soc-ir` (`10.10.40.3:9001`) |
 | Threat Intelligence | MISP (`misp-docker`) | `3.0.0` | `soc-ir` (`10.10.40.3:443`) |
