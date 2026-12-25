@@ -1,0 +1,102 @@
+{
+  "_index": "wazuh-alerts-4.x-2026.12.25",
+  "_id": "IoTMrKIBftaCFiwz_Zor",
+  "_score": null,
+  "_source": {
+    "predecoder": {
+      "hostname": "fw-internal.itcorner.id",
+      "program_name": "suricata",
+      "timestamp": "Dec 25 17:43:54"
+    },
+    "input": {
+      "type": "log"
+    },
+    "agent": {
+      "name": "soc-siem",
+      "id": "000"
+    },
+    "manager": {
+      "name": "soc-siem"
+    },
+    "data": {
+      "ip_v": "4",
+      "in_iface": "vmx1",
+      "src_ip": "10.10.60.2",
+      "src_port": "40619",
+      "community_id": "1:E9WQKzfQfJ37Ug7PVDfxl2L9Rpk=",
+      "event_type": "alert",
+      "vlan": [
+        60
+      ],
+      "alert": {
+        "severity": "2",
+        "signature_id": "1000001",
+        "rev": "1",
+        "gid": "1",
+        "signature": "ITCORNER-IDS Possible Nmap SYN Scan to DMZ Web Server",
+        "action": "allowed",
+        "category": "Attempted Information Leak"
+      },
+      "flow_id": "591362460030612.000000",
+      "dest_ip": "10.10.10.2",
+      "proto": "TCP",
+      "dest_port": "22",
+      "pkt_src": "wire/pcap",
+      "flow": {
+        "src_ip": "10.10.60.2",
+        "src_port": "40619",
+        "pkts_toserver": "1",
+        "dest_ip": "10.10.10.2",
+        "start": "2026-12-25T17:43:54.006615+0700",
+        "bytes_toclient": "0",
+        "bytes_toserver": "62",
+        "pkts_toclient": "0",
+        "dest_port": "22"
+      },
+      "timestamp": "2026-12-25T17:43:54.006615+0700",
+      "direction": "to_server"
+    },
+    "rule": {
+      "firedtimes": 1,
+      "mail": false,
+      "level": 10,
+      "description": "ITCorner SOC: Port Scan and Reconnaissance Activity Detected by Suricata IDS/IPS",
+      "groups": [
+        "itcorner",
+        "soc",
+        "web",
+        "waf"
+      ],
+      "mitre": {
+        "technique": [
+          "Network Service Discovery"
+        ],
+        "id": [
+          "T1046"
+        ],
+        "tactic": [
+          "Discovery"
+        ]
+      },
+      "id": "100106"
+    },
+    "location": "10.10.40.1",
+    "decoder": {
+      "name": "json"
+    },
+    "id": "1798195434.21017922",
+    "full_log": "Dec 25 17:43:54 fw-internal.itcorner.id suricata[18973]: {\"timestamp\":\"2026-12-25T17:43:54.006615+0700\",\"flow_id\":591362460030612,\"in_iface\":\"vmx1\",\"event_type\":\"alert\",\"vlan\":[60],\"src_ip\":\"10.10.60.2\",\"src_port\":40619,\"dest_ip\":\"10.10.10.2\",\"dest_port\":22,\"proto\":\"TCP\",\"ip_v\":4,\"pkt_src\":\"wire/pcap\",\"community_id\":\"1:E9WQKzfQfJ37Ug7PVDfxl2L9Rpk=\",\"alert\":{\"action\":\"allowed\",\"gid\":1,\"signature_id\":1000001,\"rev\":1,\"signature\":\"ITCORNER-IDS Possible Nmap SYN Scan to DMZ Web Server\",\"category\":\"Attempted Information Leak\",\"severity\":2},\"direction\":\"to_server\",\"flow\":{\"pkts_toserver\":1,\"pkts_toclient\":0,\"bytes_toserver\":62,\"bytes_toclient\":0,\"start\":\"2026-12-25T17:43:54.006615+0700\",\"src_ip\":\"10.10.60.2\",\"dest_ip\":\"10.10.10.2\",\"src_port\":40619,\"dest_port\":22}}",
+    "timestamp": "2026-12-25T17:43:54.583+0700"
+  },
+  "fields": {
+    "data.timestamp": [
+      "2026-12-25T10:43:54.006Z"
+    ],
+    "timestamp": [
+      "2026-12-25T10:43:54.583Z"
+    ]
+  },
+  "sort": [
+    1798195434583
+  ]
+}

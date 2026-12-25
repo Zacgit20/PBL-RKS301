@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Skrip Integrasi Real-Time Alerting Wazuh SIEM ke Telegram Bot API
-Proyek: PBL-RKS301 - ITCorner.id (Well Architected SOC 1)
+Proyek: PBL-RKS301 - Well-Architected SOC 1 (ITCorner.id)
 Lokasi di Server Wazuh (10.10.40.2): /var/ossec/integrations/custom-telegram
 """
 
@@ -16,9 +16,12 @@ import urllib.request
 def extract_src_ip(alert_json: dict) -> str:
     data = alert_json.get("data", {}) or {}
     transaction = data.get("transaction", {}) if isinstance(data.get("transaction"), dict) else {}
+    flow = data.get("flow", {}) if isinstance(data.get("flow"), dict) else {}
     return (
         data.get("srcip")
         or data.get("src_ip")
+        or flow.get("src_ip")
+        or data.get("src_host")
         or data.get("client_ip")
         or transaction.get("client_ip")
         or "Tidak diketahui"
@@ -31,12 +34,13 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
 
     rule = alert_json.get("rule", {}) or {}
     agent = alert_json.get("agent", {}) or {}
+    predecoder = alert_json.get("predecoder", {}) or {}
 
     rule_id = html.escape(str(rule.get("id", "N/A")))
     severity_level = html.escape(str(rule.get("level", "N/A")))
     description = html.escape(str(rule.get("description", "Tidak ada deskripsi")))
-    agent_name = html.escape(str(agent.get("name", "Unknown Host")))
-    agent_ip = html.escape(str(agent.get("ip", "Unknown IP")))
+    agent_name = html.escape(str(predecoder.get("hostname") or agent.get("name", "Unknown Host")))
+    agent_ip = html.escape(str(agent.get("ip") or alert_json.get("location", "10.10.40.2")))
     src_ip = html.escape(str(extract_src_ip(alert_json)))
     timestamp = html.escape(str(alert_json.get("timestamp", "N/A")))
 
@@ -63,7 +67,7 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
         "🚨 <b>ITCORNER.ID SOC SECURITY ALERT</b> 🚨\n\n"
         f"• <b>Rule ID:</b> <code>{rule_id}</code>\n"
         f"• <b>Tingkat Keparahan (Level):</b> <code>{severity_level}</code>\n"
-        f"• <b>Sumber Kejadian (Agent):</b> <code>{agent_name} ({agent_ip})</code>\n"
+        f"• <b>Sumber Kejadian (Sensor):</b> <code>{agent_name} ({agent_ip})</code>\n"
         f"• <b>IP Penyerang / Sumber:</b> <code>{src_ip}</code>\n"
         f"• <b>Waktu Kejadian:</b> <code>{timestamp}</code>\n"
         f"• <b>Ringkasan Event:</b> {description}\n\n"
