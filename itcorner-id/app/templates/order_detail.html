@@ -531,9 +531,15 @@
                         "X-CSRFToken": meta ? meta.getAttribute("content") : ""
                     }
                 });
-                const data = await resp.json();
+                const contentType = resp.headers.get("content-type") || "";
+                const data = contentType.includes("application/json")
+                    ? await resp.json()
+                    : {};
                 if (!resp.ok || !data.snap_token) {
-                    setInfo(data.error || "Gagal memuat sesi pembayaran Midtrans.");
+                    const fallbackMsg = resp.status === 429
+                        ? "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                        : "Gagal memuat sesi pembayaran Midtrans.";
+                    setInfo(data.error || fallbackMsg);
                     resetButton();
                     return;
                 }

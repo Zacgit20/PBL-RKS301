@@ -1390,3 +1390,97 @@ def test_midtrans_webhook_falls_back_to_server_key_when_signature_key_empty(midt
     with midtrans_app.app_context():
         assert db.session.get(Order, "ORD-SIG-FALLBACK").status == "Diproses"
         assert Payment.query.filter_by(order_id="ORD-SIG-FALLBACK").first().status == "Disetujui"
+
+
+def test_midtrans_snap_token_endpoint_enforces_rate_limit_json_429():
+    """Endpoint /midtrans/token membatasi spam request dan mengembalikan JSON 429."""
+    from app.app import register_error_handlers
+    from app.utils.midtrans_service import ThreadSafeFakeRedis
+
+    rl_app = Flask(
+        __name__,
+        template_folder=os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "../../app/templates")
+        ),
+    )
+    rl_app.config.update(
+        TESTING=True,
+        SECRET_KEY="unit-test-secret-key",
+        SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        WTF_CSRF_ENABLED=False,
+        RATELIMIT_STORAGE_URI="memory://",
+        MIDTRANS_ENABLED=True,
+        MIDTRANS_IS_PRODUCTION=False,
+        MIDTRANS_SERVER_KEY=TEST_SERVER_KEY,
+        MIDTRANS_CLIENT_KEY=TEST_CLIENT_KEY,
+        MIDTRANS_SNAP_REDIS_CLIENT=ThreadSafeFakeRedis(),
+    )
+    db.init_app(rl_app)
+    csrf.init_app(rl_app)
+    mail.init_app(rl_app)
+    prev_enabled = limiter.enabled
+    limiter.enabled = True
+    limiter.init_app(rl_app)
+    register_blueprints(rl_app)
+    register_error_handlers(rl_app)
+
+    try:
+        with rl_app.app_context():
+            db.create_all()
+            cust = User(
+                name="Customer RateLimit",
+                email="ratelimit.cust@example.com",
+                phone="081234567890",
+                password_hash=generate_password_hash("Password123!"),
+                role="Pelanggan",
+                status="Aktif",
+            )
+            db.session.add(cust)
+            db.session.flush()
+            order = Order(
+                id="ORD-RATE-LIMIT",
+                user_id=cust.id,
+                recipient_name="Customer RateLimit",
+                recipient_phone="081234567890",
+                shipping_address="Jl. Test",
+                province="Kepulauan Riau",
+                city="Batam",
+                district="Batam Kota",
+                postal_code="29461",
+                shipping_fee=Decimal("35000.00"),
+                total_amount=Decimal("2035000.00"),
+                status="Menunggu Pembayaran",
+            )
+            pay = Payment(
+                id="PAY-RATE-LIMIT",
+                order_id="ORD-RATE-LIMIT",
+                user_id=cust.id,
+                amount_num=Decimal("2035000.00"),
+                method="Midtrans Snap",
+                status="Menunggu Pembayaran",
+                snap_token="tok-existing-rl",
+                snap_redirect_url="https://app.sandbox.midtrans.com/snap/v4/redirection/tok-existing-rl",
+            )
+            db.session.add_all([order, pay])
+            db.session.commit()
+            cust_id = cust.id
+
+        client = rl_app.test_client()
+        _login(client, cust_id)
+
+        for _ in range(10):
+            ok_resp = client.post("/orders/ORD-RATE-LIMIT/midtrans/token")
+            assert ok_resp.status_code == 200
+            assert ok_resp.get_json()["snap_token"] == "tok-existing-rl"
+
+        blocked_resp = client.post("/orders/ORD-RATE-LIMIT/midtrans/token")
+        assert blocked_resp.status_code == 429
+        body = blocked_resp.get_json()
+        assert body is not None
+        assert "Terlalu banyak permintaan" in body["error"]
+    finally:
+        with rl_app.app_context():
+            db.session.remove()
+            db.drop_all()
+        limiter.enabled = prev_enabled

@@ -239,6 +239,17 @@ def register_error_handlers(target_app):
             400
         )
 
+    @target_app.errorhandler(429)
+    def handle_rate_limit_error(error):
+        if request.path.endswith("/midtrans/token"):
+            return (
+                jsonify({
+                    "error": "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                }),
+                429,
+            )
+        return error.get_response()
+
     @target_app.errorhandler(500)
     def handle_internal_error(error):
         current_app.logger.exception(

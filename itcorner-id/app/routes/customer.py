@@ -2203,6 +2203,7 @@ def cancel_order(order_id):
 
 
 @customer_bp.route('/orders/<string:order_id>/midtrans/token', methods=['POST'])
+@limiter.limit("10 per minute", methods=["POST"])
 def create_midtrans_snap_token(order_id):
     """Buat atau ambil ulang Snap Token untuk pesanan Midtrans milik customer."""
     if 'user_id' not in session:
