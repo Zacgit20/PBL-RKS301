@@ -21,6 +21,12 @@ soc/
 │   ├── misp/                              # override docker-compose & .env.example MISP 3.0
 │   ├── incident-response/                 # IR-RUNBOOK, PLAYBOOKS-TH01-TH12, FP tuning, template PIR/TheHive
 │   └── scripts/                           # tailscale-mss-clamp.sh & systemd service (MTU 1280 / MSS 1240)
+├── chatops/                               # Bot Telegram SOC interaktif read-only (systemd + stdlib)
+│   ├── itcorner_soc_bot.py                # Long-Polling bot (/help, /status, /agents, /alerts, /topip, /cases)
+│   ├── itcorner-soc-bot.service           # Unit systemd hardened (DynamicUser=yes)
+│   ├── itcorner-soc-bot.env.example       # Template env untuk /etc/default/itcorner-soc-bot (chmod 600)
+│   ├── test_itcorner_soc_bot.py           # Unit test (unittest standar)
+│   └── README.md                          # Panduan arsitektur coexistence & deploy di soc-siem
 ├── km/                                    # Paket bukti & tracker Kriteria Minimum RKS301 (KM-1 s.d. KM-8)
 │   ├── README.md                          # Master tracker, 4 SOP pelaporan wajib, & deklarasi versi alat
 │   ├── KM-1-segmentasi-dan-sumber-log/
@@ -44,3 +50,4 @@ soc/
 - **Threat Matrix 12 Skenario:** [`docs/threat_matrix_soc.md`](docs/threat_matrix_soc.md).
 - **Tracker & Bukti `KM-1` s.d. `KM-8` (RKS301):** [`km/README.md`](km/README.md).
 - **Runbook & Playbook IR TH-01..TH-12:** [`soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).
+- **Bot Telegram SOC Interaktif (Read-Only ChatOps):** [`chatops/README.md`](chatops/README.md) & [`chatops/itcorner_soc_bot.py`](chatops/itcorner_soc_bot.py).
