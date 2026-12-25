@@ -1,6 +1,7 @@
 
 from flask import (
     Blueprint,
+    abort,
     current_app,
     render_template,
     redirect,
@@ -31,9 +32,8 @@ from app.utils.cancellations import (
 )
 from app.utils.midtrans_service import (
     MIDTRANS_PAYMENT_METHOD,
-    MidtransServiceError,
     apply_midtrans_notification,
-    create_snap_transaction,
+    execute_snap_token_singleflight,
     get_midtrans_snap_js_url,
     is_midtrans_available,
 )
@@ -1120,30 +1120,21 @@ def checkout():
     session.modified = True
 
     if payment_method == MIDTRANS_PAYMENT_METHOD:
-        try:
-            order_obj = db.session.get(Order, order_id)
-            payment_obj = Payment.query.filter_by(
-                order_id=order_id,
-                user_id=user.id
-            ).first()
-            snap_data = create_snap_transaction(
-                order=order_obj,
-                user=user,
-                server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
-                is_production=bool(
-                    current_app.config.get("MIDTRANS_IS_PRODUCTION")
-                ),
-                finish_url=url_for(
-                    "customer.order_detail",
-                    order_id=order_id,
-                    _external=True
-                ),
-            )
-            if payment_obj is not None:
-                payment_obj.snap_token = snap_data["token"]
-                payment_obj.snap_redirect_url = snap_data.get("redirect_url")
-                db.session.commit()
-
+        finish_url = url_for(
+            "customer.order_detail",
+            order_id=order_id,
+            _external=True
+        )
+        outcome, _, outcome_msg, _, _ = execute_snap_token_singleflight(
+            order_id=order_id,
+            user_id=user.id,
+            finish_url=finish_url,
+            server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+            is_production=bool(
+                current_app.config.get("MIDTRANS_IS_PRODUCTION")
+            ),
+        )
+        if outcome in ("saved", "reused"):
             flash(
                 "Pesanan dibuat. Lanjutkan pembayaran di Midtrans Snap.",
                 "success"
@@ -1151,14 +1142,19 @@ def checkout():
             return redirect(
                 url_for("customer.order_detail", order_id=order_id, pay=1)
             )
-        except MidtransServiceError:
-            db.session.rollback()
+        if outcome == "conflict":
             flash(
-                "Pesanan berhasil dibuat, tetapi sesi Midtrans Snap belum dapat dimuat. "
-                "Silakan klik tombol bayar pada halaman Detail Pesanan.",
+                outcome_msg or "Status pesanan telah diperbarui sebelum sesi pembayaran disimpan.",
                 "warning"
             )
             return redirect(url_for("customer.order_detail", order_id=order_id))
+
+        flash(
+            "Pesanan berhasil dibuat, tetapi sesi Midtrans Snap belum dapat dimuat. "
+            "Silakan klik tombol bayar pada halaman Detail Pesanan.",
+            "warning"
+        )
+        return redirect(url_for("customer.order_detail", order_id=order_id))
 
     flash("Pesanan dibuat. Silakan lanjutkan pembayaran.", "success")
     return redirect(url_for('customer.orders'))
@@ -2164,67 +2160,34 @@ def create_midtrans_snap_token(order_id):
 
     user = db.session.get(User, session['user_id'])
     if user is None or user.status != 'Aktif':
+        db.session.rollback()
         session.clear()
         return jsonify({"error": "Akun tidak valid atau tidak aktif."}), 401
 
     if not is_midtrans_available():
+        db.session.rollback()
         return jsonify({"error": "Pembayaran Midtrans belum diaktifkan."}), 503
 
-    order = Order.query.filter(
-        Order.id == order_id,
-        Order.user_id == user.id
-    ).first_or_404()
+    finish_url = url_for("customer.order_detail", order_id=order_id, _external=True)
+    db.session.rollback()
 
-    payment = Payment.query.filter(
-        Payment.order_id == order.id,
-        Payment.user_id == user.id
-    ).first()
-
-    if payment is None or payment.method != MIDTRANS_PAYMENT_METHOD:
-        return jsonify({"error": "Pesanan ini tidak menggunakan metode Midtrans Snap."}), 400
-
-    if payment.status == 'Ditolak':
+    outcome, status_code, message, saved_token, saved_redirect = execute_snap_token_singleflight(
+        order_id=order_id,
+        user_id=user.id,
+        finish_url=finish_url,
+        server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+        is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
+    )
+    if outcome in ("saved", "reused"):
         return jsonify({
-            "error": "Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa. Silakan buat pesanan baru."
-        }), 400
-
-    if order.status != 'Menunggu Pembayaran':
-        return jsonify({"error": "Status pesanan tidak memungkinkan pembayaran ulang."}), 400
-
-    if payment.status != 'Menunggu Pembayaran':
-        return jsonify({"error": "Status pembayaran tidak memungkinkan pembayaran ulang."}), 400
-
-    pending_cancel = OrderCancellationRequest.query.filter_by(
-        order_id=order.id,
-        status='Menunggu Persetujuan'
-    ).first()
-    if pending_cancel is not None:
-        return jsonify({"error": "Pesanan memiliki permintaan pembatalan yang menunggu Admin."}), 400
-
-    if payment.snap_token and payment.status == 'Menunggu Pembayaran':
-        return jsonify({
-            "snap_token": payment.snap_token,
-            "redirect_url": payment.snap_redirect_url,
+            "snap_token": saved_token,
+            "redirect_url": saved_redirect,
         }), 200
 
-    try:
-        snap_data = create_snap_transaction(
-            order=order,
-            user=user,
-            server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
-            is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
-            finish_url=url_for("customer.order_detail", order_id=order.id, _external=True),
-        )
-        payment.snap_token = snap_data["token"]
-        payment.snap_redirect_url = snap_data.get("redirect_url")
-        db.session.commit()
-        return jsonify({
-            "snap_token": payment.snap_token,
-            "redirect_url": payment.snap_redirect_url,
-        }), 200
-    except MidtransServiceError as exc:
-        db.session.rollback()
-        return jsonify({"error": str(exc)}), 502
+    if status_code == 404:
+        abort(404)
+
+    return jsonify({"error": message or "Sesi pembayaran gagal disimpan."}), status_code
 
 
 @customer_bp.route('/payments/midtrans/notification', methods=['POST'])
