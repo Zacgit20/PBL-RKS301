@@ -19,13 +19,13 @@ Seluruh **7/7 VM Linux operasional + Windows `DC01`** tersinkronisasi aktif deng
 | `soc-ir` (`10.10.40.3`) | `Asia/Jakarta` (WIB, +0700) | `ntp.ubuntu.com` (`185.125.190.58`) | **`yes`** | `-963us` |
 | `kali` (`10.10.60.2`) | `Asia/Jakarta` (WIB, +0700) | `0.debian.pool.ntp.org` (`27.54.117.72`) | **`yes`** | `-11.715ms` |
 | `DC01` (`10.10.20.3`, Windows Server) | WIB | `1.id.pool.ntp.org,0x8` (`203.89.31.13`, Stratum 4) | **`yes`** | Root Delay `0.053s` / Dispersion `0.049s` |
-| `honeypot-server` (`10.10.10.3`) | `Etc/UTC` (+0000) | — *(diblokir kebijakan isolasi `HP04`)* | `no` | Selisih `< 1s` (`15:06:45 UTC` vs `22:06:43 WIB`) |
+| `honeypot-server` (`10.10.10.3`) | `Asia/Jakarta` (WIB, +0700) | — *(diblokir kebijakan isolasi `HP04`)* | `no` | Selisih `< 1s` (terverifikasi `22:23:42 WIB`) |
 
 - **Raw Log:** [`raw/ntp_sync.txt`](raw/ntp_sync.txt) · **Screenshot `DC01`:** [`screenshots/windows_dc01_w32tm_ntp_status.png`](screenshots/windows_dc01_w32tm_ntp_status.png)
 
 > **Catatan Troubleshooting Jujur (SOP #3 RKS301):**
 > 1. **Perbaikan NTP 4 VM Linux:** Pada pemeriksaan awal (`21:42 WIB`), `web-server`, `mgmt-server`, `db-server`, dan `soc-siem` berstatus `synchronized: no` karena `/etc/systemd/timesyncd.conf` mengarah ke gateway `10.10.X.1` (OPNsense tidak melayani NTP pada interface VLAN tersebut). Setelah diubah ke `ntp.ubuntu.com id.pool.ntp.org` dan `systemd-timesyncd` di-restart, seluruh 4 VM langsung `synchronized: yes`.
-> 2. **Isolasi `honeypot-server` (`HP04`):** VM 13 sengaja diblokir egress outbound-nya untuk mencegah pivoting penyerang, sehingga tidak dapat menjangkau NTP publik; jam UTC-nya tetap sejajar (`< 1s`). Perintah `timedatectl set-timezone Asia/Jakarta` belum sempat dijalankan karena percobaan sudo interaktif gagal 3x.
+> 2. **Isolasi `honeypot-server` (`HP04`):** Zona waktu VM 13 telah disamakan ke **`Asia/Jakarta` (WIB, +0700)** (seluruh `8/8` VM Linux + Windows `DC01` kini seragam WIB). Egress outbound VM 13 tetap diblokir secara sengaja untuk mencegah *pivoting* penyerang sehingga NTP publik tidak dijangkau, namun jam sistemnya tetap selaras (`< 1s`, terverifikasi `22:23:42 WIB`).
 
 ---
 

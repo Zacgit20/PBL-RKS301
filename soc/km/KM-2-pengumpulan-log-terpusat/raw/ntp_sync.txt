@@ -5,10 +5,9 @@
 #   gateway 10.10.X.1 (synchronized: no) -> diperbaiki ke ntp.ubuntu.com id.pool.ntp.org
 #   dan layanan systemd-timesyncd di-restart.
 # Catatan jujur honeypot-server (10.10.10.3):
-#   Timezone masih Etc/UTC dan NTP tidak sinkron keluar karena kebijakan anti-pivoting/
-#   anti-egress HP04 (tidak ada outbound ke ntp.ubuntu.com); waktu UTC tetap selaras
-#   (< 1 detik terhadap 22:06:43 WIB = 15:06:43 UTC). Perintah timedatectl set-timezone
-#   Asia/Jakarta gagal sudo 3x saat sesi otomatis.
+#   Zona waktu telah diperbarui ke Asia/Jakarta (WIB, +0700) pada 2026-12-25T22:23:42+0700.
+#   NTP outbound tetap tidak aktif secara sengaja karena kebijakan anti-pivoting /
+#   anti-egress HP04 (tidak ada outbound ke ntp.ubuntu.com); waktu tetap selaras (< 1 detik).
 
 === VERIFIKASI FINAL NTP SEMUA VM LINUX (via mgmt-server 10.10.20.2) ===
 === 10.10.10.2 ===
@@ -65,6 +64,11 @@ honeypot-server
                Local time: Fri 2026-12-25 15:06:45 UTC
                 Time zone: Etc/UTC (UTC, +0000)
 System clock synchronized: no
+
+=== UPDATE TIMEZONE honeypot-server (2026-12-25T22:23:42+0700) ===
+danish@honeypot-server:~$ timedatectl status | grep -E 'Local time|Time zone'
+               Local time: Fri 2026-12-25 22:23:42 WIB
+                Time zone: Asia/Jakarta (WIB, +0700)
 
 === WINDOWS DC01 (10.10.20.3) — w32tm /query /status ===
 # Bukti visual: screenshots/windows_dc01_w32tm_ntp_status.png
