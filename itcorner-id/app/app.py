@@ -1,5 +1,6 @@
 import sys
 import os
+import errno
 import logging
 import uuid
 from dotenv import load_dotenv
@@ -13,6 +14,7 @@ from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app.extensions import db, migrate, csrf, limiter, mail
 from app.routes import register_blueprints
+from app.utils.cancellations import register_cli_commands
 from sqlalchemy.engine import URL
 from app.models import User, Product, Payment, Order, OrderItem, ProductReview
 from decimal import Decimal, InvalidOperation
@@ -58,7 +60,12 @@ app.config["PRODUCT_UPLOAD_FOLDER"] = os.path.join(
     "products"
 )
 
-os.makedirs(app.config["PRODUCT_UPLOAD_FOLDER"], exist_ok=True)
+app.config["PROFILE_UPLOAD_FOLDER"] = os.path.join(
+    app.root_path,
+    "static",
+    "uploads",
+    "profiles"
+)
 
 # Penyimpanan privat bukti pembayaran (tidak berada di static).
 app.config["PAYMENT_PROOF_UPLOAD_FOLDER"] = os.path.join(
@@ -66,7 +73,32 @@ app.config["PAYMENT_PROOF_UPLOAD_FOLDER"] = os.path.join(
     "private_uploads",
     "payment_proofs"
 )
-os.makedirs(app.config["PAYMENT_PROOF_UPLOAD_FOLDER"], exist_ok=True)
+
+
+def _ensure_upload_dir_best_effort(path):
+    """Siapkan direktori upload saat startup; jangan gagalkan boot container pada mount read-only."""
+    if os.path.isdir(path):
+        return False
+    try:
+        os.makedirs(path, exist_ok=True)
+        return True
+    except OSError as exc:
+        if exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            logging.warning(
+                "STARTUP UPLOAD DIR SKIPPED (READ-ONLY/PERMISSION): path=%s (%s)",
+                path,
+                exc.strerror or exc,
+            )
+            return False
+        raise
+
+
+for _upload_dir_key in (
+    "PRODUCT_UPLOAD_FOLDER",
+    "PROFILE_UPLOAD_FOLDER",
+    "PAYMENT_PROOF_UPLOAD_FOLDER",
+):
+    _ensure_upload_dir_best_effort(app.config[_upload_dir_key])
 
 def process_product_image(file):
     if not file or not file.filename:
@@ -136,6 +168,10 @@ database_url = URL.create(
 
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+    "pool_pre_ping": True,
+    "pool_recycle": 300,
+}
 
 # ==========================================
 # KONFIGURASI EMAIL (SMTP GENERIK / OPSIONAL)
@@ -162,6 +198,9 @@ app.config["MIDTRANS_SERVER_KEY"] = (
 ).strip()
 app.config["MIDTRANS_CLIENT_KEY"] = (
     os.getenv("MIDTRANS_CLIENT_KEY") or ""
+).strip()
+app.config["MIDTRANS_SIGNATURE_KEY"] = (
+    os.getenv("MIDTRANS_SIGNATURE_KEY") or ""
 ).strip()
 
 
@@ -204,6 +243,17 @@ def register_error_handlers(target_app):
             400
         )
 
+    @target_app.errorhandler(429)
+    def handle_rate_limit_error(error):
+        if request.path.endswith("/midtrans/token"):
+            return (
+                jsonify({
+                    "error": "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                }),
+                429,
+            )
+        return error.get_response()
+
     @target_app.errorhandler(500)
     def handle_internal_error(error):
         current_app.logger.exception(
@@ -219,6 +269,7 @@ def register_error_handlers(target_app):
 
 
 register_error_handlers(app)
+register_cli_commands(app)
 
 # ==========================================
 # KONFIGURASI LOGGING (MODUL 8 / OWASP A09)

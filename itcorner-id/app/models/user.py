@@ -49,6 +49,11 @@ class User(db.Model):
         default="Aktif"
     )
 
+    profile_photo = db.Column(
+        db.String(255),
+        nullable=True
+    )
+
     __table_args__ = (
     db.UniqueConstraint(
         "email",

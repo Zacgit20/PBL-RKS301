@@ -1,6 +1,7 @@
 
 from flask import (
     Blueprint,
+    abort,
     current_app,
     render_template,
     redirect,
@@ -26,14 +27,17 @@ from app.models import (
 from app.utils import format_rupiah
 from app.utils.cancellations import (
     CANCELLATION_REASON_CATEGORIES,
+    MANUAL_EXPIRY_REASON_CATEGORY,
+    apply_manual_order_expiry,
     evaluate_cancellation_eligibility,
+    is_manual_payment_expired,
     restore_order_stock_once,
 )
 from app.utils.midtrans_service import (
     MIDTRANS_PAYMENT_METHOD,
-    MidtransServiceError,
     apply_midtrans_notification,
-    create_snap_transaction,
+    execute_snap_token_singleflight,
+    get_midtrans_signature_key,
     get_midtrans_snap_js_url,
     is_midtrans_available,
 )
@@ -41,6 +45,7 @@ from app.utils.notifications import (
     build_order_notification,
     get_customer_order_notifications,
 )
+from app.utils.shipping import build_shipping_summary
 from app.utils.invoice_pdf import generate_order_invoice_pdf
 
 
@@ -868,7 +873,7 @@ def checkout():
 
     if user is None or user.status != 'Aktif':
         session.clear()
-        flash("Sesi akun tidak valid atau akun tidak aktif. Silakan login kembali.", "warning")
+        flash("Sesi tidak valid. Silakan login kembali.", "warning")
         return redirect(url_for('auth.login'))
 
     # Ambil dan validasi catatan opsional untuk penjual.
@@ -1105,7 +1110,7 @@ def checkout():
             order_id or "-",
             request.remote_addr
         )
-        flash("Checkout gagal diproses. Silakan coba kembali.", "danger")
+        flash("Checkout gagal diproses.", "danger")
         return redirect(url_for('customer.checkout'))
 
     # Bersihkan hanya sumber checkout yang berhasil diproses.
@@ -1120,47 +1125,43 @@ def checkout():
     session.modified = True
 
     if payment_method == MIDTRANS_PAYMENT_METHOD:
-        try:
-            order_obj = db.session.get(Order, order_id)
-            payment_obj = Payment.query.filter_by(
-                order_id=order_id,
-                user_id=user.id
-            ).first()
-            snap_data = create_snap_transaction(
-                order=order_obj,
-                user=user,
-                server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
-                is_production=bool(
-                    current_app.config.get("MIDTRANS_IS_PRODUCTION")
-                ),
-                finish_url=url_for(
-                    "customer.order_detail",
-                    order_id=order_id,
-                    _external=True
-                ),
-            )
-            if payment_obj is not None:
-                payment_obj.snap_token = snap_data["token"]
-                payment_obj.snap_redirect_url = snap_data.get("redirect_url")
-                db.session.commit()
-
+        finish_url = url_for(
+            "customer.order_detail",
+            order_id=order_id,
+            _external=True
+        )
+        outcome, _, outcome_msg, _, _ = execute_snap_token_singleflight(
+            order_id=order_id,
+            user_id=user.id,
+            finish_url=finish_url,
+            server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+            is_production=bool(
+                current_app.config.get("MIDTRANS_IS_PRODUCTION")
+            ),
+        )
+        if outcome in ("saved", "reused"):
             flash(
-                "Pesanan berhasil dibuat. Silakan selesaikan pembayaran melalui Midtrans Snap.",
+                "Pesanan dibuat. Lanjutkan pembayaran di Midtrans Snap.",
                 "success"
             )
             return redirect(
                 url_for("customer.order_detail", order_id=order_id, pay=1)
             )
-        except MidtransServiceError:
-            db.session.rollback()
+        if outcome == "conflict":
             flash(
-                "Pesanan berhasil dibuat, tetapi sesi Midtrans Snap belum dapat dimuat. "
-                "Silakan klik tombol bayar pada halaman Detail Pesanan.",
+                outcome_msg or "Status pesanan telah diperbarui sebelum sesi pembayaran disimpan.",
                 "warning"
             )
             return redirect(url_for("customer.order_detail", order_id=order_id))
 
-    flash("Pesanan berhasil dibuat. Silakan lanjutkan proses pembayaran.", "success")
+        flash(
+            "Pesanan berhasil dibuat, tetapi sesi Midtrans Snap belum dapat dimuat. "
+            "Silakan klik tombol bayar pada halaman Detail Pesanan.",
+            "warning"
+        )
+        return redirect(url_for("customer.order_detail", order_id=order_id))
+
+    flash("Pesanan dibuat. Silakan lanjutkan pembayaran.", "success")
     return redirect(url_for('customer.orders'))
 
 @customer_bp.route(
@@ -1241,8 +1242,48 @@ def upload_payment_proof(order_id):
         )
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
+    if is_manual_payment_expired(order, payment=payment, pending_cancel=pending_cancel):
+        pending_proof = (
+            PaymentProof.query
+            .filter_by(payment_id=payment.id, review_status="Menunggu")
+            .with_for_update()
+            .first()
+        )
+        if pending_proof is not None:
+            db.session.rollback()
+            flash(
+                "Bukti pembayaran tidak dapat diganti pada status saat ini.",
+                "warning"
+            )
+            return redirect(url_for('customer.order_detail', order_id=order.id))
+
+        try:
+            _, stock_restored = apply_manual_order_expiry(order, payment)
+            db.session.commit()
+            current_app.logger.info(
+                "MANUAL PAYMENT EXPIRED ON UPLOAD: order_id=%s, method=%s, reason=%s, stock_restored=%s",
+                order.id,
+                payment.method,
+                MANUAL_EXPIRY_REASON_CATEGORY,
+                stock_restored,
+            )
+            flash(
+                "Pembayaran untuk pesanan ini telah kedaluwarsa dan dibatalkan otomatis "
+                "sehingga tidak dapat dibayar lagi. Silakan buat pesanan baru jika masih ingin membeli.",
+                "warning"
+            )
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception(
+                "MANUAL PAYMENT EXPIRY ON UPLOAD FAILED: order_id=%s",
+                order.id,
+            )
+            flash("Bukti transfer gagal disimpan.", "danger")
+        return redirect(url_for('customer.order_detail', order_id=order.id))
+
     uploaded_file = request.files.get('payment_proof')
     if uploaded_file is None or not uploaded_file.filename:
+        db.session.rollback()
         flash("Pilih gambar bukti transfer terlebih dahulu.", "warning")
         return redirect(url_for('customer.order_detail', order_id=order.id))
 
@@ -1306,7 +1347,7 @@ def upload_payment_proof(order_id):
             request.remote_addr
         )
 
-        flash("Bukti transfer berhasil diunggah dan menunggu pemeriksaan admin.", "success")
+        flash("Bukti transfer diunggah dan menunggu verifikasi admin.", "success")
 
     except (UnidentifiedImageError, OSError, ValueError) as error:
         db.session.rollback()
@@ -1335,7 +1376,7 @@ def upload_payment_proof(order_id):
             order.id,
             request.remote_addr
         )
-        flash("Bukti transfer gagal disimpan. Silakan coba kembali.", "danger")
+        flash("Bukti transfer gagal disimpan.", "danger")
 
     return redirect(url_for('customer.order_detail', order_id=order.id))
 
@@ -1515,18 +1556,108 @@ def profile():
 
             session['user_name'] = user.name
 
-            flash('Informasi profil berhasil diperbarui.', 'success')
+            flash('Profil berhasil diperbarui.', 'success')
 
         except Exception:
             db.session.rollback()
             flash(
-                'Perubahan profil gagal disimpan. Silakan coba kembali.',
+                'Profil gagal diperbarui.',
                 'error'
             )
 
         return redirect(url_for('customer.profile'))
 
     return render_template('profile.html', user=user)
+
+
+def _get_profile_upload_folder():
+    return current_app.config.get("PROFILE_UPLOAD_FOLDER") or os.path.join(
+        current_app.root_path,
+        "static",
+        "uploads",
+        "profiles",
+    )
+
+
+def _get_authenticated_active_user():
+    user_id = session.get('user_id')
+    if not user_id:
+        return None
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        session.clear()
+        return None
+    user = db.session.get(User, user_id)
+    if not user or user.status != 'Aktif':
+        session.clear()
+        return None
+    return user
+
+
+@customer_bp.route('/profile/photo', methods=['POST'])
+def upload_profile_photo():
+    """Mengunggah atau mengganti foto profil pengguna (Admin & Pelanggan)."""
+    from app.utils.profile_photo import (
+        delete_profile_image_file,
+        process_profile_image,
+    )
+
+    user = _get_authenticated_active_user()
+    if not user:
+        return redirect(url_for('auth.login'))
+
+    upload_folder = _get_profile_upload_folder()
+    photo_file = request.files.get('profile_photo')
+    old_photo = user.profile_photo
+
+    try:
+        new_rel_path = process_profile_image(photo_file, upload_folder)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('customer.profile'))
+
+    try:
+        user.profile_photo = new_rel_path
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        delete_profile_image_file(new_rel_path, upload_folder)
+        flash('Foto profil gagal disimpan.', 'error')
+        return redirect(url_for('customer.profile'))
+
+    if old_photo and old_photo != new_rel_path:
+        delete_profile_image_file(old_photo, upload_folder)
+
+    flash('Foto profil berhasil diperbarui.', 'success')
+    return redirect(url_for('customer.profile'))
+
+
+@customer_bp.route('/profile/photo/delete', methods=['POST'])
+def delete_profile_photo():
+    """Menghapus foto profil pengguna dan kembali ke avatar inisial."""
+    from app.utils.profile_photo import delete_profile_image_file
+
+    user = _get_authenticated_active_user()
+    if not user:
+        return redirect(url_for('auth.login'))
+
+    old_photo = user.profile_photo
+    if not old_photo:
+        flash('Tidak ada foto profil untuk dihapus.', 'info')
+        return redirect(url_for('customer.profile'))
+
+    try:
+        user.profile_photo = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        flash('Foto profil gagal dihapus.', 'error')
+        return redirect(url_for('customer.profile'))
+
+    delete_profile_image_file(old_photo, _get_profile_upload_folder())
+    flash('Foto profil berhasil dihapus.', 'success')
+    return redirect(url_for('customer.profile'))
 
 
 @customer_bp.app_context_processor
@@ -1663,11 +1794,11 @@ def addresses():
                 _address_set_default(user.id, address.id)
 
             address_db.session.commit()
-            flash("Alamat pengiriman berhasil ditambahkan.", "success")
+            flash("Alamat berhasil ditambahkan.", "success")
 
         except Exception:
             address_db.session.rollback()
-            flash("Alamat gagal disimpan. Silakan coba kembali.", "danger")
+            flash("Alamat gagal disimpan.", "danger")
 
         return redirect(url_for("customer.addresses"))
 
@@ -1713,11 +1844,11 @@ def edit_address(address_id):
                 _address_set_default(user.id, address.id)
 
             address_db.session.commit()
-            flash("Alamat pengiriman berhasil diperbarui.", "success")
+            flash("Alamat berhasil diperbarui.", "success")
 
         except Exception:
             address_db.session.rollback()
-            flash("Alamat gagal diperbarui. Silakan coba kembali.", "danger")
+            flash("Alamat gagal diperbarui.", "danger")
 
         return redirect(url_for("customer.addresses"))
 
@@ -1751,11 +1882,11 @@ def delete_address(address_id):
     try:
         address_db.session.delete(address)
         address_db.session.commit()
-        flash("Alamat pengiriman berhasil dihapus.", "success")
+        flash("Alamat berhasil dihapus.", "success")
 
     except Exception:
         address_db.session.rollback()
-        flash("Alamat gagal dihapus. Silakan coba kembali.", "danger")
+        flash("Alamat gagal dihapus.", "danger")
 
     return redirect(url_for("customer.addresses"))
 
@@ -1775,7 +1906,7 @@ def set_default_address(address_id):
     try:
         _address_set_default(user.id, address.id)
         address_db.session.commit()
-        flash("Alamat utama berhasil diperbarui.", "success")
+        flash("Alamat utama diperbarui.", "success")
 
     except Exception:
         address_db.session.rollback()
@@ -1859,6 +1990,11 @@ def order_detail(order_id):
         latest_proof=latest_proof,
         latest_cancel=latest_cancel
     )
+    shipping_info = build_shipping_summary(
+        order,
+        payment=payment,
+        latest_cancel=latest_cancel,
+    )
 
     midtrans_enabled = is_midtrans_available()
     is_midtrans_prod = bool(current_app.config.get("MIDTRANS_IS_PRODUCTION"))
@@ -1872,6 +2008,7 @@ def order_detail(order_id):
         cancel_eligibility=cancel_eligibility,
         cancellation_reasons=CANCELLATION_REASON_CATEGORIES,
         order_notification=order_notification,
+        shipping_info=shipping_info,
         items_data=items_data,
         subtotal_amount=format_rupiah(subtotal_amount),
         shipping_fee=format_rupiah(order.shipping_fee),
@@ -2060,12 +2197,13 @@ def cancel_order(order_id):
             order_id,
             request.remote_addr
         )
-        flash("Permintaan pembatalan gagal diproses. Silakan coba kembali.", "danger")
+        flash("Permintaan pembatalan gagal diproses.", "danger")
 
     return redirect(url_for('customer.order_detail', order_id=order_id))
 
 
 @customer_bp.route('/orders/<string:order_id>/midtrans/token', methods=['POST'])
+@limiter.limit("10 per minute", methods=["POST"])
 def create_midtrans_snap_token(order_id):
     """Buat atau ambil ulang Snap Token untuk pesanan Midtrans milik customer."""
     if 'user_id' not in session:
@@ -2073,67 +2211,34 @@ def create_midtrans_snap_token(order_id):
 
     user = db.session.get(User, session['user_id'])
     if user is None or user.status != 'Aktif':
+        db.session.rollback()
         session.clear()
         return jsonify({"error": "Akun tidak valid atau tidak aktif."}), 401
 
     if not is_midtrans_available():
+        db.session.rollback()
         return jsonify({"error": "Pembayaran Midtrans belum diaktifkan."}), 503
 
-    order = Order.query.filter(
-        Order.id == order_id,
-        Order.user_id == user.id
-    ).first_or_404()
+    finish_url = url_for("customer.order_detail", order_id=order_id, _external=True)
+    db.session.rollback()
 
-    payment = Payment.query.filter(
-        Payment.order_id == order.id,
-        Payment.user_id == user.id
-    ).first()
-
-    if payment is None or payment.method != MIDTRANS_PAYMENT_METHOD:
-        return jsonify({"error": "Pesanan ini tidak menggunakan metode Midtrans Snap."}), 400
-
-    if payment.status == 'Ditolak':
+    outcome, status_code, message, saved_token, saved_redirect = execute_snap_token_singleflight(
+        order_id=order_id,
+        user_id=user.id,
+        finish_url=finish_url,
+        server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+        is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
+    )
+    if outcome in ("saved", "reused"):
         return jsonify({
-            "error": "Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa. Silakan buat pesanan baru."
-        }), 400
-
-    if order.status != 'Menunggu Pembayaran':
-        return jsonify({"error": "Status pesanan tidak memungkinkan pembayaran ulang."}), 400
-
-    if payment.status != 'Menunggu Pembayaran':
-        return jsonify({"error": "Status pembayaran tidak memungkinkan pembayaran ulang."}), 400
-
-    pending_cancel = OrderCancellationRequest.query.filter_by(
-        order_id=order.id,
-        status='Menunggu Persetujuan'
-    ).first()
-    if pending_cancel is not None:
-        return jsonify({"error": "Pesanan memiliki permintaan pembatalan yang menunggu Admin."}), 400
-
-    if payment.snap_token and payment.status == 'Menunggu Pembayaran':
-        return jsonify({
-            "snap_token": payment.snap_token,
-            "redirect_url": payment.snap_redirect_url,
+            "snap_token": saved_token,
+            "redirect_url": saved_redirect,
         }), 200
 
-    try:
-        snap_data = create_snap_transaction(
-            order=order,
-            user=user,
-            server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
-            is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
-            finish_url=url_for("customer.order_detail", order_id=order.id, _external=True),
-        )
-        payment.snap_token = snap_data["token"]
-        payment.snap_redirect_url = snap_data.get("redirect_url")
-        db.session.commit()
-        return jsonify({
-            "snap_token": payment.snap_token,
-            "redirect_url": payment.snap_redirect_url,
-        }), 200
-    except MidtransServiceError as exc:
-        db.session.rollback()
-        return jsonify({"error": str(exc)}), 502
+    if status_code == 404:
+        abort(404)
+
+    return jsonify({"error": message or "Sesi pembayaran gagal disimpan."}), status_code
 
 
 @customer_bp.route('/payments/midtrans/notification', methods=['POST'])
@@ -2141,8 +2246,8 @@ def create_midtrans_snap_token(order_id):
 def midtrans_notification_webhook():
     """Webhook resmi notifikasi server-to-server Midtrans."""
     payload = request.get_json(silent=True)
-    server_key = current_app.config.get("MIDTRANS_SERVER_KEY", "")
-    status_code, message = apply_midtrans_notification(payload, server_key)
+    verification_key = get_midtrans_signature_key()
+    status_code, message = apply_midtrans_notification(payload, verification_key)
     return jsonify({
         "status": "ok" if status_code == 200 else "error",
         "message": message,

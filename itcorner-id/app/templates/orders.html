@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from "partials/_avatar.html" import render_avatar %}
 
 {% block title %}Riwayat Pesanan - ITCorner.id{% endblock %}
 
@@ -26,9 +27,12 @@
         <div class="lg:col-span-1 space-y-6">
             <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-6">
                 <!-- Profil Singkat -->
-                <div>
-                    <h2 class="font-bold text-slate-900 text-base">{{ session.get('user_name', 'Pengguna') }}</h2>
-                    <p class="text-xs text-slate-400 mt-0.5">Pelanggan sejak September 2026</p>
+                <div class="flex items-center gap-3">
+                    {{ render_avatar(session.get('user_name', 'Pengguna'), current_user_profile_photo, 'w-10 h-10 text-sm') }}
+                    <div class="min-w-0">
+                        <h2 class="font-bold text-slate-900 text-base truncate">{{ session.get('user_name', 'Pengguna') }}</h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Pelanggan ITCorner.id</p>
+                    </div>
                 </div>
 
                 <!-- Navigasi Sidebar -->
@@ -52,28 +56,93 @@
             {% if order_notifications %}
             <div class="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-3" data-order-notifications="true">
                 <h2 class="text-sm font-bold text-slate-900">Notifikasi Aktivitas Pesanan</h2>
-                <div class="space-y-2.5">
+                <div class="space-y-2.5" data-order-notif-list="true">
                     {% for notif in order_notifications %}
-                    <a href="{{ url_for('customer.order_detail', order_id=notif.order_id) }}"
-                       class="block rounded-xl border px-4 py-3 text-xs transition hover:opacity-90
-                       {% if notif.category == 'success' %}
-                           bg-emerald-50 border-emerald-200 text-emerald-800
-                       {% elif notif.category == 'danger' %}
-                           bg-rose-50 border-rose-200 text-rose-800
-                       {% elif notif.category == 'warning' %}
-                           bg-amber-50 border-amber-200 text-amber-800
-                       {% else %}
-                           bg-blue-50 border-blue-200 text-blue-800
-                       {% endif %}">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="font-bold">{{ notif.title }}</span>
-                            <span class="text-[11px] opacity-75 whitespace-nowrap">{{ notif.timestamp }}</span>
-                        </div>
-                        <p class="mt-1">{{ notif.message }}</p>
-                    </a>
+                    <div class="relative rounded-xl border text-xs transition
+                         {% if notif.category == 'success' %}
+                             bg-emerald-50 border-emerald-200 text-emerald-800
+                         {% elif notif.category == 'danger' %}
+                             bg-rose-50 border-rose-200 text-rose-800
+                         {% elif notif.category == 'warning' %}
+                             bg-amber-50 border-amber-200 text-amber-800
+                         {% else %}
+                             bg-blue-50 border-blue-200 text-blue-800
+                         {% endif %}"
+                         data-order-notif-item="true"
+                         data-order-id="{{ notif.order_id }}"
+                         data-event-type="{{ notif.event_type }}">
+                        <a href="{{ url_for('customer.order_detail', order_id=notif.order_id) }}"
+                           class="block px-4 py-3 pr-10 hover:opacity-90">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold">{{ notif.title }}</span>
+                                <span class="text-[11px] opacity-75 whitespace-nowrap">{{ notif.timestamp }}</span>
+                            </div>
+                            <p class="mt-1">{{ notif.message }}</p>
+                        </a>
+                        <button type="button"
+                                data-dismiss-order-notif="true"
+                                class="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded-md opacity-60 hover:opacity-100 font-bold text-sm leading-none"
+                                aria-label="Tutup notifikasi pesanan">&times;</button>
+                    </div>
                     {% endfor %}
                 </div>
             </div>
+            <script>
+                (function () {
+                    const STORAGE_KEY = 'itcorner_dismissed_order_notifs';
+                    const container = document.querySelector('[data-order-notifications="true"]');
+                    if (!container) return;
+
+                    function loadDismissed() {
+                        try {
+                            const raw = localStorage.getItem(STORAGE_KEY);
+                            return raw ? JSON.parse(raw) : {};
+                        } catch (e) {
+                            return {};
+                        }
+                    }
+
+                    function saveDismissed(map) {
+                        try {
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+                        } catch (e) {}
+                    }
+
+                    function syncContainerVisibility() {
+                        const visibleItems = container.querySelectorAll('[data-order-notif-item="true"]:not(.hidden)');
+                        if (visibleItems.length === 0) {
+                            container.classList.add('hidden');
+                        }
+                    }
+
+                    const dismissed = loadDismissed();
+                    const items = container.querySelectorAll('[data-order-notif-item="true"]');
+                    items.forEach(function (item) {
+                        const orderId = item.getAttribute('data-order-id');
+                        const eventType = item.getAttribute('data-event-type');
+                        if (orderId && dismissed[orderId] === eventType) {
+                            item.classList.add('hidden');
+                        }
+
+                        const btn = item.querySelector('[data-dismiss-order-notif="true"]');
+                        if (btn) {
+                            btn.addEventListener('click', function (e) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (orderId && eventType) {
+                                    const current = loadDismissed();
+                                    current[orderId] = eventType;
+                                    saveDismissed(current);
+                                }
+                                item.classList.add('hidden');
+                                syncContainerVisibility();
+                            });
+                        }
+                    });
+
+                    syncContainerVisibility();
+                })();
+            </script>
             {% endif %}
 
             <!-- CARD 1: Tabel Daftar Pesanan -->

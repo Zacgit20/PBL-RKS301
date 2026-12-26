@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_avatar.html" import render_avatar %}
 
 {% block title %}Akun saya - ITCorner.id{% endblock %}
 
@@ -17,15 +18,18 @@
         
         <!-- SIDEBAR KIRI (MENU AKUN) -->
         <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm h-fit space-y-4">
-            <div>
-                <h3 class="font-bold text-slate-900 text-sm mb-0.5">{{ user.name }}</h3>
-                <p class="text-[11px] text-slate-400">
-                    {% if user.role == 'Admin' %}
-                        <span class="text-purple-600 font-semibold">⚡ Administrator</span>
-                    {% else %}
-                        Pelanggan ITCorner.id
-                    {% endif %}
-                </p>
+            <div class="flex items-center gap-3">
+                {{ render_avatar(user.name, user.profile_photo, 'w-10 h-10 text-sm') }}
+                <div class="min-w-0">
+                    <h3 class="font-bold text-slate-900 text-sm mb-0.5 truncate">{{ user.name }}</h3>
+                    <p class="text-[11px] text-slate-400">
+                        {% if user.role == 'Admin' %}
+                            <span class="text-purple-600 font-semibold">⚡ Administrator</span>
+                        {% else %}
+                            Pelanggan ITCorner.id
+                        {% endif %}
+                    </p>
+                </div>
             </div>
 
             <nav class="space-y-1 text-xs font-semibold pt-2 border-t border-slate-100">
@@ -48,16 +52,37 @@
             <!-- FOTO PROFIL -->
             <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
                 <h2 class="text-sm font-bold text-slate-900 mb-4">Foto profil</h2>
-                <div class="flex items-center gap-4">
-                    <div class="w-14 h-14 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xl">
-                        {{ user.name[0] | upper if user.name else 'U' }}
-                    </div>
-                    <div class="space-x-2">
-                        <button class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition">Unggah foto baru</button>
-                        <button class="bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold px-3.5 py-2 rounded-xl transition">Hapus foto</button>
+                <div class="flex flex-wrap items-center gap-4">
+                    {{ render_avatar(user.name, user.profile_photo, 'w-14 h-14 text-lg') }}
+                    <div class="flex flex-wrap items-center gap-2">
+                        <form method="POST"
+                              action="{{ url_for('customer.upload_profile_photo') }}"
+                              enctype="multipart/form-data"
+                              class="inline-flex items-center">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition inline-block">
+                                {{ 'Ganti foto' if user.profile_photo else 'Unggah foto baru' }}
+                                <input type="file"
+                                       name="profile_photo"
+                                       accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                       class="hidden"
+                                       onchange="if (this.files && this.files.length > 0) this.form.submit();">
+                            </label>
+                        </form>
+                        {% if user.profile_photo %}
+                        <form method="POST"
+                              action="{{ url_for('customer.delete_profile_photo') }}"
+                              class="inline-flex items-center">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit"
+                                    class="bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold px-3.5 py-2 rounded-xl transition">
+                                Hapus foto
+                            </button>
+                        </form>
+                        {% endif %}
                     </div>
                 </div>
-                <p class="text-[10px] text-slate-400 mt-3">JPG atau PNG • Maksimal 2 MB.</p>
+                <p class="text-[10px] text-slate-400 mt-3">JPG, PNG, atau WebP • Maksimal 2 MB (maks. 4000 × 4000 px).</p>
             </div>
 
             <!-- INFORMASI PRIBADI DINAMIS -->

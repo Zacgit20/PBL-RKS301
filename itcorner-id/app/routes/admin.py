@@ -38,7 +38,20 @@ from app.models import (
     ActivationRequest
 )
 from app.utils import format_rupiah, get_current_date_indo, escape_ilike_pattern
-from app.utils.cancellations import restore_order_stock_once
+from app.utils.cancellations import (
+    reserve_order_stock_if_restored,
+    restore_order_stock_once,
+)
+from app.utils.midtrans_service import (
+    MIDTRANS_PAYMENT_METHOD,
+    _restore_stock_once_from_gateway,
+)
+from app.utils.shipping import (
+    COURIER_CHOICES,
+    SHIPPING_EDITABLE_STATUSES,
+    build_shipping_summary,
+    validate_shipping_input,
+)
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -978,6 +991,9 @@ def admin_payments():
     pending_count = Payment.query.filter_by(
         status='Menunggu Approval'
     ).count()
+    reconciliation_count = Payment.query.filter_by(
+        status='Perlu Rekonsiliasi'
+    ).count()
 
     query = Payment.query.join(User)
 
@@ -995,7 +1011,8 @@ def admin_payments():
     allowed_statuses = (
         'Menunggu Approval',
         'Disetujui',
-        'Ditolak'
+        'Ditolak',
+        'Perlu Rekonsiliasi',
     )
 
     if status_filter in allowed_statuses:
@@ -1076,7 +1093,17 @@ def admin_payments():
             ),
             'proof_rejection_reason': (
                 latest_proof.rejection_reason if latest_proof else None
-            )
+            ),
+            'is_midtrans': payment.method == MIDTRANS_PAYMENT_METHOD,
+            'midtrans_transaction_id': payment.midtrans_transaction_id,
+            'midtrans_transaction_status': payment.midtrans_transaction_status,
+            'midtrans_payment_type': payment.midtrans_payment_type,
+            'midtrans_fraud_status': payment.midtrans_fraud_status,
+            'midtrans_notified_at': (
+                payment.midtrans_notified_at.strftime('%d-%m-%Y %H:%M')
+                if payment.midtrans_notified_at else '-'
+            ),
+            'stock_restored_by_gateway': bool(payment.stock_restored_by_gateway),
         }
 
     payments = [payment_view(p) for p in payment_records]
@@ -1098,6 +1125,7 @@ def admin_payments():
         payments=payments,
         selected_payment=selected_payment,
         pending_count=pending_count,
+        reconciliation_count=reconciliation_count,
         search_query=q,
         status_filter=status_filter
     )
@@ -1128,18 +1156,55 @@ def process_payment_action():
         return redirect(url_for('admin.admin_payments', inv=payment_id))
 
     try:
+        # Pre-read non-lock untuk mengambil metadata relasi tanpa mengunci Payment lebih dulu.
+        payment_meta = (
+            db.session.query(Payment.order_id, Payment.user_id)
+            .filter_by(id=payment_id)
+            .first()
+        )
+
+        if not payment_meta:
+            flash("Pembayaran tidak ditemukan.", "error")
+            return redirect(url_for('admin.admin_payments'))
+
+        # Urutan penguncian wajib konsisten dengan webhook & pembatalan:
+        # Order -> Payment -> PaymentProof -> OrderCancellationRequest
+        order = (
+            Order.query
+            .filter_by(id=payment_meta.order_id, user_id=payment_meta.user_id)
+            .with_for_update()
+            .first()
+        )
+
         payment = (
             Payment.query
-            .filter_by(id=payment_id)
+            .filter_by(
+                id=payment_id,
+                order_id=payment_meta.order_id,
+                user_id=payment_meta.user_id,
+            )
             .with_for_update()
             .first()
         )
 
         if not payment:
+            db.session.rollback()
             flash("Pembayaran tidak ditemukan.", "error")
             return redirect(url_for('admin.admin_payments'))
 
-        if payment.method == 'Midtrans Snap':
+        if payment.status == 'Perlu Rekonsiliasi':
+            db.session.rollback()
+            flash(
+                "Pembayaran berstatus Perlu Rekonsiliasi tidak dapat diproses melalui "
+                "approval transfer manual.",
+                "warning"
+            )
+            return redirect(
+                url_for('admin.admin_payments', inv=payment_id)
+            )
+
+        if payment.method == MIDTRANS_PAYMENT_METHOD:
+            db.session.rollback()
             flash(
                 "Pembayaran Midtrans Snap diverifikasi otomatis melalui notifikasi Midtrans.",
                 "warning"
@@ -1149,20 +1214,20 @@ def process_payment_action():
             )
 
         if payment.status != 'Menunggu Approval':
+            db.session.rollback()
             flash("Pembayaran ini tidak sedang menunggu persetujuan.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
             )
 
-        # Pastikan pesanan terkait tersedia dan masih menunggu pembayaran.
-        order = (
-            Order.query
-            .filter_by(id=payment.order_id, user_id=payment.user_id)
-            .with_for_update()
-            .first()
-        )
-
-        if not order or order.status != 'Menunggu Pembayaran':
+        # Pastikan pesanan terkait tersedia, cocok dengan payment, dan masih menunggu pembayaran.
+        if (
+            not order
+            or payment.order_id != order.id
+            or payment.user_id != order.user_id
+            or order.status != 'Menunggu Pembayaran'
+        ):
+            db.session.rollback()
             flash("Status pesanan tidak memungkinkan verifikasi pembayaran.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
@@ -1181,6 +1246,7 @@ def process_payment_action():
         )
 
         if not latest_proof or latest_proof.review_status != 'Menunggu':
+            db.session.rollback()
             flash("Bukti transfer belum tersedia atau sudah diproses.", "warning")
             return redirect(
                 url_for('admin.admin_payments', inv=payment_id)
@@ -1706,6 +1772,14 @@ def admin_cancellations():
             'previous_order_status': req.previous_order_status,
             'current_order_status': req.order.status if req.order else '-',
             'payment_status': payment.status if payment else '-',
+            'payment_method': payment.method if payment else '-',
+            'is_midtrans': bool(payment and payment.method == MIDTRANS_PAYMENT_METHOD),
+            'midtrans_transaction_status': payment.midtrans_transaction_status if payment else None,
+            'midtrans_transaction_id': payment.midtrans_transaction_id if payment else None,
+            'needs_reconciliation': bool(payment and payment.status == 'Perlu Rekonsiliasi'),
+            'paid_while_pending': bool(
+                payment and payment.status == 'Disetujui' and req.status == 'Menunggu Persetujuan'
+            ),
             'total_amount': format_rupiah(req.order.total_amount) if req.order else '-',
             'reason_category': req.reason_category,
             'reason_detail': req.reason_detail,
@@ -1785,11 +1859,16 @@ def process_cancellation_action():
             .first()
         )
 
-        cancel_req = (
+        all_cancel_reqs = (
             OrderCancellationRequest.query
-            .filter_by(id=cancellation_id)
+            .filter_by(order_id=cancel_meta.order_id)
+            .order_by(OrderCancellationRequest.id.asc())
             .with_for_update()
-            .first()
+            .all()
+        )
+        cancel_req = next(
+            (req for req in all_cancel_reqs if req.id == cancellation_id),
+            None,
         )
 
         if not cancel_req:
@@ -1815,27 +1894,78 @@ def process_cancellation_action():
         cancel_req.reviewed_at = now
         cancel_req.admin_decision_note = reason or None
 
+        flash_category = "success"
         if action == 'approve':
             cancel_req.status = 'Disetujui'
             order.status = 'Dibatalkan'
-            if payment is not None and payment.status in (
+            restore_order_stock_once(order, cancel_req)
+            if payment is not None and payment.method == MIDTRANS_PAYMENT_METHOD and payment.status == 'Disetujui':
+                payment.status = 'Perlu Rekonsiliasi'
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan. "
+                    "Pembayaran Midtrans yang sudah disetujui ditandai Perlu Rekonsiliasi."
+                )
+            elif payment is not None and payment.status in (
                 'Menunggu Pembayaran',
                 'Menunggu Approval',
                 'Disetujui',
             ):
                 payment.status = 'Dibatalkan'
-            restore_order_stock_once(order, cancel_req)
-            success_msg = (
-                f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
-            )
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
+                )
+            else:
+                success_msg = (
+                    f"Pembatalan pesanan {order.id} disetujui dan stok produk dikembalikan."
+                )
             log_action = "CANCELLATION APPROVED"
         else:
             cancel_req.status = 'Ditolak'
-            success_msg = (
-                f"Permintaan pembatalan pesanan {order.id} ditolak. "
-                f"Pesanan tetap berstatus {order.status}."
-            )
-            log_action = "CANCELLATION REJECTED"
+            if (
+                payment is not None
+                and payment.status == 'Disetujui'
+                and order.status == 'Menunggu Pembayaran'
+            ):
+                reserved_ok, _ = reserve_order_stock_if_restored(
+                    order, payment, all_cancel_reqs
+                )
+                if reserved_ok:
+                    order.status = 'Diproses'
+                    success_msg = (
+                        f"Permintaan pembatalan pesanan {order.id} ditolak. "
+                        "Karena pembayaran sudah disetujui, status pesanan diperbarui menjadi Diproses."
+                    )
+                    log_action = "CANCELLATION REJECTED (SYNCED PROCESSING)"
+                else:
+                    order.status = 'Dibatalkan'
+                    payment.status = 'Perlu Rekonsiliasi'
+                    flash_category = "warning"
+                    success_msg = (
+                        f"Permintaan pembatalan pesanan {order.id} ditolak, tetapi stok produk "
+                        "tidak mencukupi untuk mengaktifkan kembali pesanan. Pesanan dibatalkan "
+                        "dan pembayaran ditandai Perlu Rekonsiliasi."
+                    )
+                    log_action = "CANCELLATION REJECTED (RECONCILIATION REQUIRED)"
+            elif (
+                payment is not None
+                and payment.method == MIDTRANS_PAYMENT_METHOD
+                and payment.status in ('Dibatalkan', 'Ditolak')
+                and order.status == 'Menunggu Pembayaran'
+            ):
+                order.status = 'Dibatalkan'
+                _restore_stock_once_from_gateway(order, payment)
+                flash_category = "warning"
+                success_msg = (
+                    f"Permintaan pembatalan pesanan {order.id} ditolak, tetapi pembayaran Midtrans "
+                    f"sudah berstatus {payment.status}. Pesanan disinkronkan menjadi Dibatalkan."
+                )
+                log_action = "CANCELLATION REJECTED (SYNCED GATEWAY CANCELLED)"
+            else:
+                success_msg = (
+                    f"Permintaan pembatalan pesanan {order.id} ditolak. "
+                    f"Pesanan tetap berstatus {order.status}."
+                )
+                log_action = "CANCELLATION REJECTED"
 
         db.session.commit()
 
@@ -1846,7 +1976,7 @@ def process_cancellation_action():
             cancel_req.id,
             order.id,
         )
-        flash(success_msg, "success")
+        flash(success_msg, flash_category)
 
     except Exception:
         db.session.rollback()
@@ -1858,3 +1988,369 @@ def process_cancellation_action():
         flash("Gagal memproses keputusan pembatalan.", "error")
 
     return redirect(url_for('admin.admin_cancellations'))
+
+
+ORDER_ALLOWED_TRANSITIONS = {
+    'Diproses': 'Dikirim',
+    'Dikirim': 'Selesai',
+}
+
+
+@admin_bp.route('/admin/orders', methods=['GET'])
+def admin_orders():
+    admin_user = _active_admin()
+    if not admin_user:
+        flash("Akses admin ditolak. Silakan login kembali.", "error")
+        return redirect(url_for('auth.login'))
+
+    status_filter = request.args.get('status', 'all').strip()
+    search_query = request.args.get('q', '').strip()[:100]
+    selected_order_id = request.args.get('order', '').strip()
+
+    allowed_statuses = (
+        'Menunggu Pembayaran',
+        'Diproses',
+        'Dikirim',
+        'Selesai',
+        'Dibatalkan',
+    )
+    if status_filter not in allowed_statuses:
+        status_filter = 'all'
+
+    processing_count = Order.query.filter_by(status='Diproses').count()
+    shipped_count = Order.query.filter_by(status='Dikirim').count()
+
+    query = Order.query.join(User, Order.user_id == User.id)
+    if status_filter != 'all':
+        query = query.filter(Order.status == status_filter)
+
+    if search_query:
+        pattern = escape_ilike_pattern(search_query)
+        query = query.filter(
+            or_(
+                Order.id.ilike(pattern, escape='\\'),
+                User.name.ilike(pattern, escape='\\'),
+                User.email.ilike(pattern, escape='\\'),
+                Order.recipient_name.ilike(pattern, escape='\\'),
+                Order.tracking_number.ilike(pattern, escape='\\'),
+                Order.courier_name.ilike(pattern, escape='\\'),
+            )
+        )
+
+    order_records = query.order_by(Order.created_at.desc(), Order.id.desc()).all()
+    order_ids = [order.id for order in order_records]
+
+    payment_map = {}
+    cancel_map = {}
+    if order_ids:
+        payments = Payment.query.filter(Payment.order_id.in_(order_ids)).all()
+        payment_map = {payment.order_id: payment for payment in payments}
+
+        cancel_reqs = (
+            OrderCancellationRequest.query
+            .filter(OrderCancellationRequest.order_id.in_(order_ids))
+            .order_by(
+                OrderCancellationRequest.created_at.desc(),
+                OrderCancellationRequest.id.desc(),
+            )
+            .all()
+        )
+        for cancel_req in cancel_reqs:
+            if cancel_req.order_id not in cancel_map:
+                cancel_map[cancel_req.order_id] = cancel_req
+
+    def serialize_order(order):
+        payment = payment_map.get(order.id)
+        latest_cancel = cancel_map.get(order.id)
+        has_pending_cancel = bool(
+            latest_cancel and latest_cancel.status == 'Menunggu Persetujuan'
+        )
+        payment_status = payment.status if payment else '-'
+        next_status = ORDER_ALLOWED_TRANSITIONS.get(order.status)
+        shipping = build_shipping_summary(
+            order,
+            payment=payment,
+            latest_cancel=latest_cancel,
+        )
+
+        order_items = []
+        subtotal_amount = Decimal("0")
+        for item in order.items:
+            unit_price = item.price_at_purchase or Decimal("0")
+            qty = item.quantity or 0
+            item_subtotal = unit_price * qty
+            subtotal_amount += item_subtotal
+            order_items.append({
+                'product_name': item.product.name if item.product else 'Produk tidak tersedia',
+                'quantity': qty,
+                'unit_price': format_rupiah(unit_price),
+                'subtotal': format_rupiah(item_subtotal),
+            })
+
+        return {
+            'id': order.id,
+            'customer_name': order.user.name if order.user else 'Pengguna tidak ditemukan',
+            'customer_email': order.user.email if order.user else '-',
+            'recipient_name': order.recipient_name,
+            'recipient_phone': order.recipient_phone,
+            'shipping_address': order.shipping_address,
+            'district': order.district,
+            'city': order.city,
+            'province': order.province,
+            'postal_code': order.postal_code,
+            'customer_note': order.customer_note,
+            'created_at': (
+                order.created_at.strftime('%d %b %Y, %H:%M')
+                if order.created_at else '-'
+            ),
+            'status': order.status,
+            'subtotal': format_rupiah(subtotal_amount),
+            'shipping_fee': format_rupiah(order.shipping_fee or Decimal("0")),
+            'total_amount': format_rupiah(order.total_amount),
+            'payment_id': payment.id if payment else None,
+            'payment_method': payment.method if payment else '-',
+            'payment_status': payment_status,
+            'cancel_status': latest_cancel.status if latest_cancel else None,
+            'has_pending_cancel': has_pending_cancel,
+            'order_items': order_items,
+            'next_status': next_status,
+            'courier_name': shipping['courier_name'],
+            'tracking_number': shipping['tracking_number'],
+            'shipping_note': shipping['shipping_note'],
+            'shipping_updated_at': shipping['shipping_updated_at'],
+            'shipped_at': shipping['shipped_at'],
+            'delivered_at': shipping['delivered_at'],
+            'has_shipping_info': shipping['has_shipping_info'],
+            'shipping_history': shipping['history'],
+            'can_edit_shipping': bool(
+                order.status in SHIPPING_EDITABLE_STATUSES
+                and payment_status == 'Disetujui'
+                and not has_pending_cancel
+            ),
+            'can_advance': bool(
+                next_status is not None
+                and payment_status == 'Disetujui'
+                and not has_pending_cancel
+            ),
+        }
+
+    orders = [serialize_order(o) for o in order_records]
+    selected_order = next(
+        (o for o in orders if o['id'] == selected_order_id),
+        orders[0] if orders else None,
+    )
+
+    return render_template(
+        'admin/orders.html',
+        orders=orders,
+        selected_order=selected_order,
+        processing_count=processing_count,
+        shipped_count=shipped_count,
+        status_filter=status_filter,
+        search_query=search_query,
+        courier_choices=COURIER_CHOICES,
+    )
+
+
+@admin_bp.route('/admin/orders/action', methods=['POST'])
+def update_order_status():
+    admin_user = _active_admin()
+    if not admin_user:
+        flash("Akses admin ditolak. Silakan login kembali.", "error")
+        return redirect(url_for('auth.login'))
+
+    order_id = request.form.get('order_id', '').strip()
+    action_type = request.form.get('action_type', '').strip()
+    target_status = request.form.get('target_status', '').strip()
+
+    is_save_shipping = (action_type == 'save_shipping')
+    if not order_id or action_type not in ('', 'status', 'save_shipping'):
+        flash("Permintaan pembaruan status pesanan tidak valid.", "error")
+        return redirect(
+            url_for('admin.admin_orders', order=order_id) if order_id else url_for('admin.admin_orders')
+        )
+
+    if not is_save_shipping and target_status not in ('Dikirim', 'Selesai'):
+        flash("Permintaan pembaruan status pesanan tidak valid.", "error")
+        return redirect(
+            url_for('admin.admin_orders', order=order_id) if order_id else url_for('admin.admin_orders')
+        )
+
+    try:
+        # Urutan lock konsisten F-03: Order -> Payment -> OrderCancellationRequest
+        order = (
+            Order.query
+            .filter_by(id=order_id)
+            .with_for_update()
+            .first()
+        )
+        if not order:
+            db.session.rollback()
+            flash("Pesanan tidak ditemukan.", "error")
+            return redirect(url_for('admin.admin_orders'))
+
+        payment = (
+            Payment.query
+            .filter_by(order_id=order.id, user_id=order.user_id)
+            .with_for_update()
+            .first()
+        )
+
+        pending_cancel = (
+            OrderCancellationRequest.query
+            .filter_by(order_id=order.id, status='Menunggu Persetujuan')
+            .with_for_update()
+            .first()
+        )
+
+        if is_save_shipping:
+            if order.status not in SHIPPING_EDITABLE_STATUSES:
+                db.session.rollback()
+                flash(
+                    f"Informasi pengiriman tidak dapat diubah saat pesanan berstatus {order.status}.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if payment is None or payment.status != 'Disetujui':
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman tidak dapat disimpan karena pembayaran belum berstatus Disetujui.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if pending_cancel is not None:
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman tidak dapat disimpan karena terdapat permintaan pembatalan "
+                    "yang menunggu persetujuan Admin.",
+                    "warning",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            validated_shipping, shipping_error = validate_shipping_input(
+                request.form.get('courier_name', ''),
+                request.form.get('tracking_number', ''),
+                request.form.get('shipping_note', ''),
+            )
+            if shipping_error:
+                db.session.rollback()
+                flash(shipping_error, "warning")
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            if (
+                order.courier_name == validated_shipping['courier_name']
+                and order.tracking_number == validated_shipping['tracking_number']
+                and order.shipping_note == validated_shipping['shipping_note']
+            ):
+                db.session.rollback()
+                flash(
+                    "Informasi pengiriman sudah tersimpan dan tidak ada perubahan baru.",
+                    "info",
+                )
+                return redirect(url_for('admin.admin_orders', order=order.id))
+
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            order.courier_name = validated_shipping['courier_name']
+            order.tracking_number = validated_shipping['tracking_number']
+            order.shipping_note = validated_shipping['shipping_note']
+            order.shipping_updated_at = now
+            db.session.commit()
+
+            logging.info(
+                "ORDER SHIPPING UPDATED: Admin ID %s memperbarui pengiriman pesanan %s (kurir=%s)",
+                admin_user.id,
+                order.id,
+                order.courier_name,
+            )
+            flash(
+                f"Informasi pengiriman pesanan {order.id} berhasil disimpan.",
+                "success",
+            )
+            return redirect(url_for('admin.admin_orders', order=order.id))
+
+        expected_next = ORDER_ALLOWED_TRANSITIONS.get(order.status)
+        if expected_next != target_status:
+            db.session.rollback()
+            flash(
+                f"Transisi status pesanan dari {order.status} ke {target_status} tidak diperbolehkan.",
+                "warning",
+            )
+            return redirect(url_for('admin.admin_orders', order=order.id))
+
+        if payment is None or payment.status != 'Disetujui':
+            db.session.rollback()
+            flash(
+                "Status pesanan tidak dapat diperbarui karena pembayaran belum berstatus Disetujui.",
+                "warning",
+            )
+            return redirect(url_for('admin.admin_orders', order=order.id))
+
+        if pending_cancel is not None:
+            db.session.rollback()
+            flash(
+                "Status pesanan tidak dapat diperbarui karena terdapat permintaan pembatalan "
+                "yang menunggu persetujuan Admin.",
+                "warning",
+            )
+            return redirect(url_for('admin.admin_orders', order=order.id))
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if target_status == 'Dikirim':
+            shipping_form_submitted = (
+                request.form.get('shipping_form_submitted') == '1'
+                or any(
+                    field in request.form
+                    for field in ('courier_name', 'tracking_number', 'shipping_note')
+                )
+            )
+            if shipping_form_submitted:
+                validated_shipping, shipping_error = validate_shipping_input(
+                    request.form.get('courier_name', ''),
+                    request.form.get('tracking_number', ''),
+                    request.form.get('shipping_note', ''),
+                )
+                if shipping_error:
+                    db.session.rollback()
+                    flash(shipping_error, "warning")
+                    return redirect(url_for('admin.admin_orders', order=order.id))
+
+                order.courier_name = validated_shipping['courier_name']
+                order.tracking_number = validated_shipping['tracking_number']
+                order.shipping_note = validated_shipping['shipping_note']
+
+            order.shipped_at = order.shipped_at or now
+            order.shipping_updated_at = now
+        elif target_status == 'Selesai':
+            order.delivered_at = order.delivered_at or now
+            order.shipping_updated_at = now
+
+        previous_status = order.status
+        order.status = target_status
+        db.session.commit()
+
+        logging.info(
+            "ORDER STATUS UPDATED: Admin ID %s mengubah status pesanan %s dari %s menjadi %s",
+            admin_user.id,
+            order.id,
+            previous_status,
+            target_status,
+        )
+        flash(
+            f"Status pesanan {order.id} berhasil diperbarui menjadi {target_status}.",
+            "success",
+        )
+
+    except Exception:
+        db.session.rollback()
+        logging.exception(
+            "UPDATE ORDER STATUS FAILED: admin_id=%s, order_id=%s, action_type=%s, target_status=%s",
+            admin_user.id,
+            order_id,
+            action_type,
+            target_status,
+        )
+        flash("Gagal memperbarui status pesanan.", "error")
+
+    return redirect(url_for('admin.admin_orders', order=order_id))

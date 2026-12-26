@@ -1,11 +1,16 @@
 import hashlib
 import hmac
 import logging
+import secrets
+import threading
+import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
+import redis
 import requests
 from flask import current_app
+from redis.exceptions import RedisError
 
 from app.extensions import db
 from app.models import (
@@ -13,6 +18,7 @@ from app.models import (
     OrderCancellationRequest,
     Payment,
     Product,
+    User,
 )
 
 MIDTRANS_PAYMENT_METHOD = "Midtrans Snap"
@@ -23,9 +29,97 @@ PRODUCTION_SNAP_API_URL = "https://app.midtrans.com/snap/v1/transactions"
 SANDBOX_SNAP_JS_URL = "https://app.sandbox.midtrans.com/snap/snap.js"
 PRODUCTION_SNAP_JS_URL = "https://app.midtrans.com/snap/snap.js"
 
+SNAP_INFLIGHT_LOCK_PREFIX = "itcorner:snap_inflight:"
+SNAP_INFLIGHT_TTL_SECONDS = 25
+SNAP_INFLIGHT_WAIT_SECONDS = 7.0
+SNAP_INFLIGHT_POLL_INTERVAL = 0.2
+
+_LUA_RELEASE_LOCK = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+else
+    return 0
+end
+"""
+
+_LUA_RENEW_LOCK = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("expire", KEYS[1], tonumber(ARGV[2]))
+else
+    return 0
+end
+"""
+
 
 class MidtransServiceError(Exception):
     """Error aman ketika komunikasi ke Midtrans Snap API gagal."""
+
+
+class SnapLockUnavailableError(Exception):
+    """Error saat koordinasi Redis single-flight lock tidak tersedia (fail closed)."""
+
+
+class ThreadSafeFakeRedis:
+    """Fake Redis thread-safe untuk unit test terisolasi (mendukung SET NX EX dan Lua owner check)."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._store = {}
+
+    def _purge_if_expired(self, key):
+        entry = self._store.get(key)
+        if entry is None:
+            return None
+        val, expires_at = entry
+        if expires_at is not None and time.monotonic() >= expires_at:
+            self._store.pop(key, None)
+            return None
+        return val
+
+    def get(self, key):
+        with self._lock:
+            return self._purge_if_expired(key)
+
+    def ttl(self, key):
+        with self._lock:
+            entry = self._store.get(key)
+            if entry is None:
+                return -2
+            _, expires_at = entry
+            if expires_at is None:
+                return -1
+            rem = expires_at - time.monotonic()
+            if rem <= 0:
+                self._store.pop(key, None)
+                return -2
+            return max(1, int(rem))
+
+    def set(self, key, value, nx=False, ex=None):
+        with self._lock:
+            existing = self._purge_if_expired(key)
+            if nx and existing is not None:
+                return False
+            expires_at = (time.monotonic() + float(ex)) if ex is not None else None
+            self._store[key] = (value, expires_at)
+            return True
+
+    def eval(self, script, numkeys, *keys_and_args):
+        if int(numkeys) != 1 or len(keys_and_args) < 2:
+            raise ValueError("Unsupported Lua invocation")
+        key = keys_and_args[0]
+        owner_token = keys_and_args[1]
+        with self._lock:
+            current = self._purge_if_expired(key)
+            if current != owner_token:
+                return 0
+            if "del" in script:
+                self._store.pop(key, None)
+                return 1
+            if "expire" in script:
+                ttl_val = float(keys_and_args[2])
+                self._store[key] = (current, time.monotonic() + ttl_val)
+                return 1
+            raise ValueError("Unsupported Lua script")
 
 
 def is_midtrans_available(config=None):
@@ -35,6 +129,15 @@ def is_midtrans_available(config=None):
     server_key = (cfg.get("MIDTRANS_SERVER_KEY") or "").strip()
     client_key = (cfg.get("MIDTRANS_CLIENT_KEY") or "").strip()
     return enabled and bool(server_key) and bool(client_key)
+
+
+def get_midtrans_signature_key(config=None):
+    """Ambil key validasi signature webhook Midtrans dengan fallback ke Server Key."""
+    cfg = config if config is not None else current_app.config
+    signature_key = (cfg.get("MIDTRANS_SIGNATURE_KEY") or "").strip()
+    if signature_key:
+        return signature_key
+    return (cfg.get("MIDTRANS_SERVER_KEY") or "").strip()
 
 
 def get_midtrans_snap_api_url(is_production=False):
@@ -116,13 +219,19 @@ def create_snap_transaction(
     is_production=False,
     finish_url=None,
     timeout=15,
+    payload=None,
 ):
     """Minta Snap Token ke Midtrans API melalui backend tanpa membocorkan key."""
     if not server_key:
         raise MidtransServiceError("Konfigurasi Server Key Midtrans belum tersedia.")
 
     api_url = get_midtrans_snap_api_url(is_production=is_production)
-    payload = build_snap_payload(order, user, finish_url=finish_url)
+    if payload is None:
+        payload = build_snap_payload(order, user, finish_url=finish_url)
+    tx_order_id = (
+        (payload.get("transaction_details") or {}).get("order_id")
+        or getattr(order, "id", "-")
+    )
 
     try:
         response = requests.post(
@@ -136,12 +245,12 @@ def create_snap_transaction(
             timeout=timeout,
         )
     except requests.Timeout as exc:
-        logging.warning("MIDTRANS SNAP TIMEOUT: order_id=%s", order.id)
+        logging.warning("MIDTRANS SNAP TIMEOUT: order_id=%s", tx_order_id)
         raise MidtransServiceError("Koneksi ke Midtrans timeout.") from exc
     except requests.RequestException as exc:
         logging.warning(
             "MIDTRANS SNAP REQUEST ERROR: order_id=%s (%s)",
-            order.id,
+            tx_order_id,
             type(exc).__name__,
         )
         raise MidtransServiceError("Gagal menghubungi layanan Midtrans.") from exc
@@ -149,7 +258,7 @@ def create_snap_transaction(
     if response.status_code < 200 or response.status_code >= 300:
         logging.warning(
             "MIDTRANS SNAP HTTP ERROR: order_id=%s, status_code=%s",
-            order.id,
+            tx_order_id,
             response.status_code,
         )
         raise MidtransServiceError("Midtrans menolak pembuatan transaksi Snap.")
@@ -157,19 +266,454 @@ def create_snap_transaction(
     try:
         data = response.json()
     except ValueError as exc:
-        logging.warning("MIDTRANS SNAP INVALID JSON: order_id=%s", order.id)
+        logging.warning("MIDTRANS SNAP INVALID JSON: order_id=%s", tx_order_id)
         raise MidtransServiceError("Respons Midtrans tidak valid.") from exc
 
     token = (data.get("token") or "").strip()
     redirect_url = (data.get("redirect_url") or "").strip() or None
     if not token:
-        logging.warning("MIDTRANS SNAP MISSING TOKEN: order_id=%s", order.id)
+        logging.warning("MIDTRANS SNAP MISSING TOKEN: order_id=%s", tx_order_id)
         raise MidtransServiceError("Snap Token tidak diterima dari Midtrans.")
 
     return {
         "token": token,
         "redirect_url": redirect_url,
     }
+
+
+def get_snap_inflight_lock_key(order_id):
+    return f"{SNAP_INFLIGHT_LOCK_PREFIX}{order_id}"
+
+
+def get_snap_redis_client(app=None):
+    """Ambil klien Redis untuk koordinasi single-flight Midtrans Snap (fail-closed di produksi)."""
+    target_app = app if app is not None else current_app
+    cfg = target_app.config
+
+    if "MIDTRANS_SNAP_REDIS_CLIENT" in cfg and cfg["MIDTRANS_SNAP_REDIS_CLIENT"] is not None:
+        return cfg["MIDTRANS_SNAP_REDIS_CLIENT"]
+
+    storage_uri = (cfg.get("RATELIMIT_STORAGE_URI") or "").strip()
+    if storage_uri.startswith(("redis://", "rediss://", "unix://")):
+        client = target_app.extensions.get("midtrans_snap_redis_client")
+        if client is None:
+            client = redis.Redis.from_url(
+                storage_uri,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+            target_app.extensions["midtrans_snap_redis_client"] = client
+        return client
+
+    # Hanya diizinkan memakai fake Redis terisolasi saat unit test TESTING dengan URI memory://.
+    if cfg.get("TESTING") and storage_uri == "memory://":
+        fake = target_app.extensions.get("midtrans_snap_test_redis")
+        if fake is None:
+            fake = ThreadSafeFakeRedis()
+            target_app.extensions["midtrans_snap_test_redis"] = fake
+        return fake
+
+    raise SnapLockUnavailableError("Konfigurasi Redis untuk Snap single-flight tidak tersedia.")
+
+
+def _acquire_snap_inflight_lock(redis_client, lock_key, owner_token, ttl_seconds):
+    try:
+        return bool(redis_client.set(lock_key, owner_token, nx=True, ex=ttl_seconds))
+    except RedisError as exc:
+        raise SnapLockUnavailableError("Koneksi Redis gagal saat mengakuisisi lock.") from exc
+
+
+def _renew_snap_inflight_lock(redis_client, lock_key, owner_token, ttl_seconds):
+    try:
+        return int(redis_client.eval(_LUA_RENEW_LOCK, 1, lock_key, owner_token, int(ttl_seconds))) == 1
+    except RedisError as exc:
+        raise SnapLockUnavailableError("Koneksi Redis gagal saat memperpanjang lease lock.") from exc
+
+
+def _release_snap_inflight_lock(redis_client, lock_key, owner_token):
+    try:
+        released = int(redis_client.eval(_LUA_RELEASE_LOCK, 1, lock_key, owner_token))
+        if released == 0:
+            logging.warning("MIDTRANS SNAP LOCK RELEASE SKIPPED (OWNERSHIP LOST): key=%s", lock_key)
+        return released == 1
+    except RedisError:
+        logging.warning("MIDTRANS SNAP LOCK RELEASE FAILED: key=%s", lock_key)
+        return False
+
+
+def _snap_state_error_response(order, payment, pending_cancel, in_flight_conflict=False):
+    if payment is None or payment.method != MIDTRANS_PAYMENT_METHOD:
+        return (
+            "error",
+            400,
+            "Pesanan ini tidak menggunakan metode Midtrans Snap.",
+            None,
+            None,
+        )
+
+    conflict_code = 409 if in_flight_conflict else 400
+    if pending_cancel is not None:
+        return (
+            "conflict",
+            conflict_code,
+            "Pesanan memiliki permintaan pembatalan yang menunggu Admin.",
+            None,
+            None,
+        )
+    if payment.status == "Ditolak":
+        return (
+            "conflict",
+            400,
+            "Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa. Silakan buat pesanan baru.",
+            None,
+            None,
+        )
+    if order.status == "Dibatalkan" or payment.status == "Dibatalkan":
+        return (
+            "conflict",
+            conflict_code,
+            "Pesanan telah dibatalkan sehingga sesi pembayaran tidak disimpan.",
+            None,
+            None,
+        )
+    if order.status != "Menunggu Pembayaran":
+        return (
+            "conflict",
+            conflict_code,
+            "Status pesanan tidak memungkinkan pembayaran ulang.",
+            None,
+            None,
+        )
+    if payment.status != "Menunggu Pembayaran":
+        return (
+            "conflict",
+            conflict_code,
+            "Status pembayaran tidak memungkinkan pembayaran ulang.",
+            None,
+            None,
+        )
+    return None
+
+
+def _inspect_snap_state_and_payload(order_id, user_id, finish_url=None, build_payload=False, in_flight_conflict=False):
+    """Baca status Order/Payment saat ini dan tutup transaksi baca segera."""
+    try:
+        order = Order.query.filter_by(id=order_id, user_id=user_id).first()
+        if order is None:
+            return ("error", 404, "Pesanan tidak ditemukan.", None, None), None
+
+        payment = Payment.query.filter_by(order_id=order.id, user_id=user_id).first()
+        pending_cancel = (
+            OrderCancellationRequest.query
+            .filter_by(order_id=order.id, status="Menunggu Persetujuan")
+            .first()
+        )
+        err = _snap_state_error_response(
+            order, payment, pending_cancel, in_flight_conflict=in_flight_conflict
+        )
+        if err is not None:
+            return err, None
+
+        if payment.snap_token:
+            return ("reused", 200, None, payment.snap_token, payment.snap_redirect_url), None
+
+        if not build_payload:
+            return None, None
+
+        user = db.session.get(User, user_id)
+        if user is None or user.status != "Aktif":
+            return ("error", 401, "Akun tidak valid atau tidak aktif.", None, None), None
+
+        payload = build_snap_payload(order, user, finish_url=finish_url)
+        return None, payload
+    finally:
+        db.session.rollback()
+
+
+def _create_snap_with_lease_heartbeat(
+    redis_client,
+    lock_key,
+    owner_token,
+    ttl_seconds,
+    server_key,
+    is_production,
+    finish_url,
+    payload,
+):
+    """Jalankan HTTP request Midtrans sambil memperpanjang lease TTL jika worker masih hidup."""
+    stop_event = threading.Event()
+    lease_state = {"lost": False, "redis_failed": False}
+    interval = max(0.05, float(ttl_seconds) / 3.0)
+
+    def _heartbeat():
+        while not stop_event.wait(interval):
+            try:
+                still_owner = _renew_snap_inflight_lock(
+                    redis_client, lock_key, owner_token, ttl_seconds
+                )
+                if not still_owner:
+                    lease_state["lost"] = True
+                    break
+            except SnapLockUnavailableError:
+                lease_state["redis_failed"] = True
+                break
+
+    hb_thread = threading.Thread(target=_heartbeat, daemon=True)
+    hb_thread.start()
+    try:
+        snap_data = create_snap_transaction(
+            order=None,
+            user=None,
+            server_key=server_key,
+            is_production=is_production,
+            finish_url=finish_url,
+            payload=payload,
+        )
+        return snap_data, lease_state
+    finally:
+        stop_event.set()
+        hb_thread.join(timeout=1.0)
+
+
+def execute_snap_token_singleflight(
+    order_id,
+    user_id,
+    finish_url,
+    server_key,
+    is_production=False,
+):
+    """Koordinasikan pembuatan Midtrans Snap Token memakai Redis single-flight + pengaman akhir PostgreSQL."""
+    # Cek cepat sebelum menghubungi Redis bila token sudah tersimpan atau status sudah berubah.
+    pre_result, _ = _inspect_snap_state_and_payload(
+        order_id, user_id, finish_url=finish_url, build_payload=False, in_flight_conflict=False
+    )
+    if pre_result is not None:
+        return pre_result
+
+    cfg = current_app.config
+    ttl_seconds = max(1, int(cfg.get("MIDTRANS_SNAP_LOCK_TTL", SNAP_INFLIGHT_TTL_SECONDS)))
+    wait_seconds = max(0.05, float(cfg.get("MIDTRANS_SNAP_LOCK_WAIT_SECONDS", SNAP_INFLIGHT_WAIT_SECONDS)))
+    poll_interval = max(0.02, float(cfg.get("MIDTRANS_SNAP_LOCK_POLL_INTERVAL", SNAP_INFLIGHT_POLL_INTERVAL)))
+
+    try:
+        redis_client = get_snap_redis_client(current_app)
+    except SnapLockUnavailableError:
+        logging.warning("MIDTRANS SNAP REDIS UNAVAILABLE: order_id=%s", order_id)
+        return (
+            "redis_unavailable",
+            503,
+            "Sesi pembayaran sementara belum dapat disiapkan. Silakan coba kembali sesaat lagi.",
+            None,
+            None,
+        )
+
+    lock_key = get_snap_inflight_lock_key(order_id)
+    owner_token = secrets.token_urlsafe(24)
+
+    try:
+        acquired = _acquire_snap_inflight_lock(redis_client, lock_key, owner_token, ttl_seconds)
+    except SnapLockUnavailableError:
+        logging.warning("MIDTRANS SNAP REDIS ACQUIRE FAILED: order_id=%s", order_id)
+        return (
+            "redis_unavailable",
+            503,
+            "Sesi pembayaran sementara belum dapat disiapkan. Silakan coba kembali sesaat lagi.",
+            None,
+            None,
+        )
+
+    if not acquired:
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            time.sleep(min(poll_interval, max(0.01, remaining)))
+
+            poll_result, _ = _inspect_snap_state_and_payload(
+                order_id, user_id, finish_url=finish_url, build_payload=False, in_flight_conflict=True
+            )
+            if poll_result is not None:
+                return poll_result
+
+            try:
+                acquired = _acquire_snap_inflight_lock(redis_client, lock_key, owner_token, ttl_seconds)
+            except SnapLockUnavailableError:
+                logging.warning("MIDTRANS SNAP REDIS WAIT FAILED: order_id=%s", order_id)
+                return (
+                    "redis_unavailable",
+                    503,
+                    "Sesi pembayaran sementara belum dapat disiapkan. Silakan coba kembali sesaat lagi.",
+                    None,
+                    None,
+                )
+            if acquired:
+                break
+
+    if not acquired:
+        logging.warning("MIDTRANS SNAP INFLIGHT BUSY TIMEOUT: order_id=%s", order_id)
+        return (
+            "busy",
+            409,
+            "Sesi pembayaran sedang disiapkan oleh permintaan sebelumnya. Silakan tunggu sebentar lalu coba lagi.",
+            None,
+            None,
+        )
+
+    try:
+        ready_result, snap_payload = _inspect_snap_state_and_payload(
+            order_id, user_id, finish_url=finish_url, build_payload=True, in_flight_conflict=True
+        )
+        if ready_result is not None:
+            return ready_result
+
+        # Pastikan kepemilikan lock masih valid tepat sebelum mengirim HTTP request ke Midtrans.
+        try:
+            if not _renew_snap_inflight_lock(redis_client, lock_key, owner_token, ttl_seconds):
+                logging.warning("MIDTRANS SNAP LOCK LOST BEFORE HTTP: order_id=%s", order_id)
+                return (
+                    "busy",
+                    409,
+                    "Sesi pembayaran sedang diproses oleh permintaan lain. Silakan coba kembali sesaat lagi.",
+                    None,
+                    None,
+                )
+        except SnapLockUnavailableError:
+            logging.warning("MIDTRANS SNAP REDIS RENEW FAILED BEFORE HTTP: order_id=%s", order_id)
+            return (
+                "redis_unavailable",
+                503,
+                "Sesi pembayaran sementara belum dapat disiapkan. Silakan coba kembali sesaat lagi.",
+                None,
+                None,
+            )
+
+        try:
+            snap_data, lease_state = _create_snap_with_lease_heartbeat(
+                redis_client=redis_client,
+                lock_key=lock_key,
+                owner_token=owner_token,
+                ttl_seconds=ttl_seconds,
+                server_key=server_key,
+                is_production=is_production,
+                finish_url=finish_url,
+                payload=snap_payload,
+            )
+        except MidtransServiceError as exc:
+            db.session.rollback()
+            return ("midtrans_error", 502, f"{exc} Silakan coba kembali beberapa saat lagi.", None, None)
+
+        if lease_state["lost"] or lease_state["redis_failed"]:
+            logging.warning(
+                "MIDTRANS SNAP LEASE ISSUE DURING HTTP: order_id=%s, lost=%s, redis_failed=%s",
+                order_id,
+                lease_state["lost"],
+                lease_state["redis_failed"],
+            )
+
+        return save_snap_token_locked(
+            order_id=order_id,
+            user_id=user_id,
+            snap_token=snap_data["token"],
+            snap_redirect_url=snap_data.get("redirect_url"),
+        )
+    except MidtransServiceError as exc:
+        db.session.rollback()
+        return ("midtrans_error", 400, str(exc), None, None)
+    finally:
+        _release_snap_inflight_lock(redis_client, lock_key, owner_token)
+
+
+def save_snap_token_locked(order_id, user_id, snap_token, snap_redirect_url=None):
+    """Simpan Snap Token secara atomik dengan lock Order -> Payment -> OrderCancellationRequest."""
+    try:
+        order = (
+            Order.query
+            .filter_by(id=order_id, user_id=user_id)
+            .with_for_update()
+            .first()
+        )
+        if order is None:
+            db.session.rollback()
+            logging.warning(
+                "MIDTRANS SNAP SAVE SKIPPED (ORDER NOT FOUND): order_id=%s",
+                order_id,
+            )
+            return ("error", 404, "Pesanan tidak ditemukan.", None, None)
+
+        payment = (
+            Payment.query
+            .filter_by(order_id=order.id, user_id=user_id)
+            .with_for_update()
+            .first()
+        )
+        if payment is None:
+            db.session.rollback()
+            logging.warning(
+                "MIDTRANS SNAP SAVE SKIPPED (PAYMENT NOT FOUND): order_id=%s",
+                order_id,
+            )
+            return ("error", 404, "Data pembayaran tidak ditemukan.", None, None)
+
+        pending_cancel = (
+            OrderCancellationRequest.query
+            .filter_by(order_id=order.id, status="Menunggu Persetujuan")
+            .with_for_update()
+            .first()
+        )
+
+        err = _snap_state_error_response(
+            order, payment, pending_cancel, in_flight_conflict=True
+        )
+        if err is not None:
+            db.session.rollback()
+            if err[0] == "conflict":
+                logging.warning(
+                    "MIDTRANS ORPHAN SNAP TOKEN DISCARDED: order_id=%s, order_status=%s, payment_status=%s, pending_cancel=%s",
+                    order_id,
+                    order.status,
+                    payment.status,
+                    pending_cancel is not None,
+                )
+            else:
+                logging.warning(
+                    "MIDTRANS SNAP SAVE REJECTED (METHOD MISMATCH): order_id=%s, method=%s",
+                    order_id,
+                    payment.method,
+                )
+            return err
+
+        if payment.snap_token:
+            existing_token = payment.snap_token
+            existing_redirect = payment.snap_redirect_url
+            db.session.rollback()
+            logging.info(
+                "MIDTRANS SNAP CONCURRENT TOKEN REUSED: order_id=%s",
+                order_id,
+            )
+            return ("reused", 200, None, existing_token, existing_redirect)
+
+        payment.snap_token = snap_token
+        payment.snap_redirect_url = snap_redirect_url
+        db.session.commit()
+        logging.info(
+            "MIDTRANS SNAP TOKEN SAVED: order_id=%s",
+            order_id,
+        )
+        return ("saved", 200, None, payment.snap_token, payment.snap_redirect_url)
+
+    except Exception:
+        db.session.rollback()
+        logging.exception(
+            "MIDTRANS SNAP TOKEN SAVE FAILED: order_id=%s",
+            order_id,
+        )
+        return (
+            "error",
+            500,
+            "Sesi pembayaran gagal disimpan. Silakan coba kembali.",
+            None,
+            None,
+        )
 
 
 def verify_midtrans_signature(payload, server_key):
@@ -260,6 +804,7 @@ def _restore_stock_once_from_gateway(order, payment):
         products = (
             Product.query
             .filter(Product.id.in_(list(product_quantities.keys())))
+            .order_by(Product.id.asc())
             .with_for_update()
             .all()
         )
@@ -271,6 +816,50 @@ def _restore_stock_once_from_gateway(order, payment):
 
     payment.stock_restored_by_gateway = True
     return True
+
+
+def _midtrans_status_rank(transaction_status, fraud_status=None):
+    """Peringkat monotonik status Midtrans untuk mencegah downgrade notifikasi terlambat."""
+    tx_status = (transaction_status or "").strip().lower()
+    fraud = (fraud_status or "").strip().lower()
+
+    if tx_status == "settlement":
+        return 40
+    if tx_status == "capture":
+        if fraud in ("", "accept"):
+            return 30
+        if fraud == "challenge":
+            return 20
+        return 0
+    if tx_status == "pending":
+        return 10
+    return 0
+
+
+def _existing_payment_rank(payment):
+    """Hitung peringkat status pembayaran saat ini berdasarkan status internal dan Midtrans."""
+    if payment.status in ("Disetujui", "Perlu Rekonsiliasi"):
+        existing_tx_status = (payment.midtrans_transaction_status or "").strip().lower()
+        if existing_tx_status == "settlement":
+            return 40
+        return 30
+    if payment.status == "Menunggu Approval":
+        return 20
+    if payment.status == "Menunggu Pembayaran":
+        return 10
+    return 0
+
+
+def _apply_midtrans_metadata(payment, tx_id, tx_status, payment_type, fraud_status, now):
+    """Perbarui metadata transaksi Midtrans tanpa menghapus ID transaksi yang sudah ada."""
+    if tx_id:
+        payment.midtrans_transaction_id = tx_id
+    payment.midtrans_transaction_status = tx_status
+    if payment_type:
+        payment.midtrans_payment_type = payment_type
+    if fraud_status is not None:
+        payment.midtrans_fraud_status = fraud_status
+    payment.midtrans_notified_at = now
 
 
 def apply_midtrans_notification(payload, server_key):
@@ -358,8 +947,75 @@ def apply_midtrans_notification(payload, server_key):
             .first()
         )
 
-        # 1. Pesanan yang sudah dibatalkan tidak boleh aktif kembali akibat webhook terlambat.
+        is_verified = payment.status in ("Disetujui", "Perlu Rekonsiliasi")
+        existing_rank = _existing_payment_rank(payment)
+        incoming_rank = _midtrans_status_rank(tx_status, fraud_status)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        # 1. Metadata transaksi yang sudah terverifikasi tidak boleh ditimpa ID transaksi berbeda.
+        if (
+            is_verified
+            and payment.midtrans_transaction_id
+            and tx_id
+            and tx_id != payment.midtrans_transaction_id
+        ):
+            db.session.rollback()
+            logging.warning(
+                "MIDTRANS WEBHOOK TRANSACTION ID MISMATCH: order_id=%s, existing_tx_id=%s, incoming_tx_id=%s",
+                order_id,
+                payment.midtrans_transaction_id,
+                tx_id,
+            )
+            return (
+                400,
+                "ID transaksi Midtrans tidak sesuai dengan transaksi yang telah terverifikasi.",
+            )
+
+        # 2. Transaksi yang sudah Disetujui / Perlu Rekonsiliasi bersikap monotonik dan idempoten:
+        #    capture -> settlement diizinkan; settlement -> capture/pending/gagal diblokir; duplikat diabaikan.
+        if is_verified:
+            if incoming_rank > existing_rank:
+                _apply_midtrans_metadata(
+                    payment, tx_id, tx_status, payment_type, fraud_status, now
+                )
+                db.session.commit()
+                logging.info(
+                    "MIDTRANS WEBHOOK UPGRADED TO SETTLEMENT: order_id=%s, payment_status=%s",
+                    order_id,
+                    payment.status,
+                )
+                return (200, "Status transaksi Midtrans diperbarui menjadi settlement.")
+
+            db.session.rollback()
+            logging.info(
+                "MIDTRANS WEBHOOK IDEMPOTENT/NON-DOWNGRADE: order_id=%s, payment_status=%s, existing_tx_status=%s, incoming_tx_status=%s",
+                order_id,
+                payment.status,
+                payment.midtrans_transaction_status,
+                tx_status,
+            )
+            return (200, "Pembayaran sudah diverifikasi sebelumnya.")
+
+        # 3. Pesanan yang sudah Dibatalkan tidak boleh aktif kembali akibat webhook terlambat.
+        #    Jika pembayaran berhasil (settlement/capture accept), tandai Perlu Rekonsiliasi dan simpan metadata.
         if order.status == "Dibatalkan":
+            if outcome == "approved":
+                _apply_midtrans_metadata(
+                    payment, tx_id, tx_status, payment_type, fraud_status, now
+                )
+                payment.status = "Perlu Rekonsiliasi"
+                db.session.commit()
+                logging.warning(
+                    "MIDTRANS WEBHOOK RECONCILIATION REQUIRED: order_id=%s, tx_status=%s, tx_id=%s",
+                    order_id,
+                    tx_status,
+                    tx_id or "-",
+                )
+                return (
+                    200,
+                    "Pembayaran berhasil setelah pesanan dibatalkan; status pembayaran ditandai Perlu Rekonsiliasi.",
+                )
+
             db.session.rollback()
             logging.warning(
                 "MIDTRANS WEBHOOK IGNORED FOR CANCELLED ORDER: order_id=%s, tx_status=%s",
@@ -368,27 +1024,29 @@ def apply_midtrans_notification(payload, server_key):
             )
             return (200, "Pesanan sudah dibatalkan; status tidak diubah.")
 
-        # 2. Pembayaran yang sudah final/disetujui tidak boleh turun status akibat notifikasi terlambat/duplikat.
+        # 4. Cegah regresi status pada pesanan belum disetujui (mis. Menunggu Approval -> pending,
+        #    atau Ditolak/Dibatalkan saat pending_cancel -> pending/challenge).
         if (
-            order.status in ("Diproses", "Dikirim", "Selesai")
-            and payment.status == "Disetujui"
+            outcome in ("pending", "challenge")
+            and payment.status in ("Ditolak", "Dibatalkan")
+        ) or (
+            outcome == "pending"
+            and payment.status == "Menunggu Approval"
         ):
             db.session.rollback()
             logging.info(
-                "MIDTRANS WEBHOOK IDEMPOTENT APPROVED: order_id=%s, tx_status=%s",
+                "MIDTRANS WEBHOOK IGNORED STALE REGRESSION: order_id=%s, payment_status=%s, incoming_tx_status=%s",
                 order_id,
+                payment.status,
                 tx_status,
             )
-            return (200, "Pembayaran sudah diverifikasi sebelumnya.")
+            return (200, "Notifikasi lama diabaikan; status pembayaran tidak diturunkan.")
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        payment.midtrans_transaction_id = tx_id
-        payment.midtrans_transaction_status = tx_status
-        payment.midtrans_payment_type = payment_type
-        payment.midtrans_fraud_status = fraud_status
-        payment.midtrans_notified_at = now
+        _apply_midtrans_metadata(
+            payment, tx_id, tx_status, payment_type, fraud_status, now
+        )
 
-        # 3. Jika sedang ada permintaan pembatalan pending Admin, perbarui status Payment
+        # 5. Jika sedang ada permintaan pembatalan pending Admin, perbarui status Payment
         #    tetapi tahan Order.status dan jangan mengembalikan stok ganda sebelum Admin memutuskan.
         if pending_cancel is not None:
             payment.status = target_payment_status

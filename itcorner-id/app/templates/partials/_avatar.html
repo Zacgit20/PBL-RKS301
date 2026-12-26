@@ -1,0 +1,14 @@
+{% macro render_avatar(name, photo_path=None, size_class='w-10 h-10 text-sm') -%}
+{% set initials_text = (name or 'U') | initials -%}
+<div class="{{ size_class }} rounded-full bg-blue-600 text-white flex items-center justify-center font-bold flex-shrink-0 overflow-hidden select-none">
+    {% if photo_path %}
+        <img src="{{ url_for('static', filename=photo_path) }}"
+             alt="Foto profil {{ name or 'Pengguna' }}"
+             class="w-full h-full object-cover"
+             onerror="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden');">
+        <span class="hidden">{{ initials_text }}</span>
+    {% else %}
+        <span>{{ initials_text }}</span>
+    {% endif %}
+</div>
+{%- endmacro %}
