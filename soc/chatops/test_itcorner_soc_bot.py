@@ -361,6 +361,45 @@ class TestSOCBotHandler(unittest.TestCase):
         self.assertIn("WAZUH_API_PASS", text)
         self.assertIn("Koneksi timeout", text)
 
+    def test_cmd_status_handles_cluster_health_403_rbac_gracefully(self):
+        class IndexerCluster403(FakeIndexerClient):
+            def cluster_health(self):
+                raise bot.HttpApiError(403, "no permissions for [cluster:monitor/health]")
+
+        handler = bot.SOCBotHandler(
+            make_config(),
+            self.tg,
+            IndexerCluster403(),
+            self.wazuh_api,
+            self.thehive,
+            service_checker=lambda: {
+                "wazuh-manager": "active",
+                "wazuh-indexer": "active",
+                "wazuh-dashboard": "active",
+            },
+            load_getter=lambda: "0.02 / 0.02 / 0.00",
+            clock=self.clock,
+        )
+        self.assertTrue(handler.handle_update(make_update("/status")))
+        _, text, _ = self.tg.sent[-1]
+        self.assertIn("RBAC read-only", text)
+        self.assertNotIn("security_exception", text)
+        self.assertIn("1250", text)
+        self.assertIn("<code>10.10.40.2</code>", text)
+
+    def test_wazuh_api_list_agents_uses_valid_sort_id(self):
+        client = bot.WazuhApiClient(make_config(wazuh_api_pass="dummy"))
+        called_paths: list[str] = []
+
+        def fake_get(path: str):
+            called_paths.append(path)
+            return {"data": {"affected_items": []}}
+
+        client._get = fake_get
+        result = client.list_agents(limit=50)
+        self.assertEqual(result, [])
+        self.assertEqual(called_paths, ["/agents?limit=50&sort=id"])
+
 
 if __name__ == "__main__":
     unittest.main()

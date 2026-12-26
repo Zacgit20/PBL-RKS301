@@ -23,8 +23,8 @@ import logging
 import os
 import re
 import signal
+import socket
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -41,7 +41,11 @@ BULAN_ID = (
 WIB_TZ = timezone(timedelta(hours=7))
 
 TELEGRAM_MAX_MESSAGE_LEN = 3900
-WAZUH_SYSTEMD_SERVICES = ("wazuh-manager", "wazuh-indexer", "wazuh-dashboard")
+WAZUH_LOCAL_SERVICE_PORTS = (
+    ("wazuh-manager", 55000),
+    ("wazuh-indexer", 9200),
+    ("wazuh-dashboard", 443),
+)
 BOT_COMMANDS = [
     {"command": "help", "description": "Tampilkan daftar perintah SOC bot"},
     {"command": "status", "description": "Status layanan SIEM, Indexer, TheHive & 24h alert"},
@@ -654,7 +658,7 @@ class WazuhApiClient:
         return res.get("data", {}) if isinstance(res, dict) else {}
 
     def list_agents(self, limit: int = 50) -> list[dict[str, Any]]:
-        res = self._get(f"/agents?limit={limit}&sort=+id")
+        res = self._get(f"/agents?limit={limit}&sort=id")
         items = res.get("data", {}).get("affected_items", []) if isinstance(res, dict) else []
         return items if isinstance(items, list) else []
 
@@ -706,21 +710,18 @@ class TheHiveClient:
 # System helper (read-only)
 # ---------------------------------------------------------------------------
 
-def check_systemd_services(services: tuple[str, ...] = WAZUH_SYSTEMD_SERVICES) -> dict[str, str]:
+def check_local_services(
+    service_ports: tuple[tuple[str, int], ...] = WAZUH_LOCAL_SERVICE_PORTS,
+    timeout: float = 2.0,
+) -> dict[str, str]:
+    """Cek kesehatan layanan lokal via TCP loopback (kompatibel dengan DynamicUser=yes tanpa D-Bus)."""
     statuses: dict[str, str] = {}
-    for svc in services:
+    for svc, port in service_ports:
         try:
-            proc = subprocess.run(
-                ["systemctl", "is-active", svc],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            state = proc.stdout.strip() or proc.stderr.strip() or "unknown"
-            statuses[svc] = state
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            statuses[svc] = "unknown"
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+                statuses[svc] = "active"
+        except OSError:
+            statuses[svc] = "inactive"
     return statuses
 
 
@@ -744,7 +745,7 @@ class SOCBotHandler:
         indexer: WazuhIndexerClient,
         wazuh_api: WazuhApiClient,
         thehive: TheHiveClient,
-        service_checker=check_systemd_services,
+        service_checker=check_local_services,
         load_getter=get_system_load_summary,
         clock=time.monotonic,
     ) -> None:
@@ -844,7 +845,7 @@ class SOCBotHandler:
             "🩺 <b>STATUS INFRASTRUKTUR SOC — ITCORNER.ID</b>",
             f"<i>Diperbarui: {html.escape(now_wib_str())}</i>",
             "",
-            "<b>Layanan soc-siem (10.10.40.2):</b>",
+            "<b>Layanan soc-siem (<code>10.10.40.2</code>):</b>",
         ]
         services = self._service_checker()
         for svc, state in services.items():
@@ -866,7 +867,10 @@ class SOCBotHandler:
                     f"(nodes: <code>{html.escape(str(nodes))}</code>, shards: <code>{html.escape(str(shards))}</code>)"
                 )
             except HttpApiError as err:
-                lines.append(f"• ⚠️ Cluster health gagal: <code>{html.escape(err.message)}</code>")
+                if err.status_code == 403:
+                    lines.append("• 🟢 Online (RBAC read-only — detail cluster dibatasi)")
+                else:
+                    lines.append(f"• ⚠️ Cluster health gagal: <code>{html.escape(err.message)}</code>")
 
             try:
                 summary = self.indexer.alert_summary_24h()
