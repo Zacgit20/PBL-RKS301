@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_avatar.html" import render_avatar %}
 
 {% block title %}Alamat Pengiriman - ITCorner.id{% endblock %}
 
@@ -23,9 +24,12 @@
 
         <!-- SIDEBAR -->
         <aside class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm h-fit">
-            <div class="mb-4">
-                <h2 class="font-bold text-slate-900 text-sm">{{ user.name }}</h2>
-                <p class="text-[11px] text-slate-400">Pelanggan ITCorner.id</p>
+            <div class="mb-4 flex items-center gap-3">
+                {{ render_avatar(user.name, user.profile_photo, 'w-10 h-10 text-sm') }}
+                <div class="min-w-0">
+                    <h2 class="font-bold text-slate-900 text-sm truncate">{{ user.name }}</h2>
+                    <p class="text-[11px] text-slate-400">Pelanggan ITCorner.id</p>
+                </div>
             </div>
 
             <nav class="space-y-1 text-xs font-semibold pt-2 border-t border-slate-100">

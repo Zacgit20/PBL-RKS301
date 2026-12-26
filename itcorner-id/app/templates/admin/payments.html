@@ -6,39 +6,12 @@
     <title>Approval Pembayaran - ITCorner.id Admin</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-50 text-slate-800 flex min-h-screen font-sans">
+<body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
-    <!-- SIDEBAR KIRI -->
-    <aside class="w-64 bg-slate-900 text-white p-6 flex flex-col justify-between flex-shrink-0 min-h-screen">
-        <div>
-            <div class="flex items-center gap-2 mb-6">
-                <a href="{{ url_for('main.home') }}" class="font-bold text-xl tracking-tight text-white hover:text-blue-400 transition">ITCorner.id</a>
-            </div>
-
-            <div class="inline-block bg-blue-600 text-xs font-bold px-2.5 py-1 rounded mb-6 uppercase tracking-wider">
-                RUANG ADMIN
-            </div>
-
-            <nav class="space-y-4 text-sm font-medium">
-    <a href="{{ url_for('admin.admin_dashboard') }}" class="block text-slate-400 hover:text-white transition">Ringkasan</a>
-    <a href="{{ url_for('admin.admin_products') }}" class="block text-slate-400 hover:text-white transition">Produk</a>
-    <a href="{{ url_for('admin.admin_users') }}" class="block text-slate-400 hover:text-white transition">Akun</a>
-    <a href="{{ url_for('admin.admin_payments') }}" class="block text-blue-400 font-semibold">● Approval pembayaran</a>
-    <a href="{{ url_for('admin.admin_cancellations') }}" class="block text-slate-400 hover:text-white transition">Pembatalan</a>
-    <a href="{{ url_for('admin.admin_reports') }}" class="block text-slate-400 hover:text-white transition">Laporan</a>
-    <a href="{{ url_for('admin.admin_activation_requests') }}" class="block text-slate-400 hover:text-white transition">Aktivasi Akun</a>
-</nav>
-        </div>
-
-        <div class="text-xs text-slate-500 space-y-1 pt-6 border-t border-slate-800">
-            <p class="font-bold text-slate-400 uppercase tracking-wider">RUANG KERJA TOKO</p>
-            <p>ITCorner.id • Jakarta</p>
-            <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline">← Lihat Toko (Pelanggan)</a>
-        </div>
-    </aside>
+    {% with active_page='payments' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
-    <main class="flex-1 p-8 overflow-y-auto">
+    <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-y-auto">
         <header class="flex justify-between items-center mb-6">
             <div class="text-xs text-slate-400 font-medium">
                 Manajemen toko / <span class="text-slate-700">Approval pembayaran</span>
@@ -53,29 +26,19 @@
                 <h1 class="text-2xl font-bold text-slate-900 mb-1">Approval pembayaran</h1>
                 <p class="text-xs text-slate-500">Cocokkan bukti transfer dengan invoice sebelum mengambil keputusan.</p>
             </div>
-            <span class="bg-amber-100 text-amber-700 font-semibold text-xs px-3 py-1.5 rounded-lg border border-amber-200">
-                {{ pending_count }} menunggu ditinjau
-            </span>
+            <div class="flex items-center gap-2">
+                {% if reconciliation_count %}
+                <a href="{{ url_for('admin.admin_payments', status='Perlu Rekonsiliasi') }}" class="bg-orange-100 text-orange-800 hover:bg-orange-200 font-semibold text-xs px-3 py-1.5 rounded-lg border border-orange-200 transition">
+                    {{ reconciliation_count }} perlu rekonsiliasi
+                </a>
+                {% endif %}
+                <span class="bg-amber-100 text-amber-700 font-semibold text-xs px-3 py-1.5 rounded-lg border border-amber-200">
+                    {{ pending_count }} menunggu ditinjau
+                </span>
+            </div>
         </div>
 
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% if messages %}
-                <div class="space-y-2 mb-6">
-                    {% for category, message in messages %}
-                        <div class="px-4 py-3 rounded-xl text-xs font-medium border
-                            {% if category == 'success' %}
-                                bg-emerald-50 text-emerald-700 border-emerald-200
-                            {% elif category == 'warning' %}
-                                bg-amber-50 text-amber-700 border-amber-200
-                            {% else %}
-                                bg-rose-50 text-rose-700 border-rose-200
-                            {% endif %}">
-                            {{ message }}
-                        </div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
+        {% include "partials/flash_messages.html" %}
 
         <!-- FILTER & SEARCH -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm mb-8">
@@ -90,6 +53,7 @@
                         <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Semua status</option>
                         <option value="Menunggu Approval" {% if status_filter == 'Menunggu Approval' %}selected{% endif %}>Menunggu persetujuan</option>
                         <option value="Disetujui" {% if status_filter == 'Disetujui' %}selected{% endif %}>Disetujui</option>
+                        <option value="Perlu Rekonsiliasi" {% if status_filter == 'Perlu Rekonsiliasi' %}selected{% endif %}>Perlu Rekonsiliasi</option>
                         <option value="Ditolak" {% if status_filter == 'Ditolak' %}selected{% endif %}>Ditolak</option>
                     </select>
                 </div>
@@ -128,7 +92,7 @@
                                 <td class="py-3.5 px-2 text-slate-500">{{ p.user }}</td>
                                 <td class="py-3.5 px-2 font-semibold">{{ p.amount }}</td>
                                 <td class="py-3.5 px-2">
-                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold {% if p.status == 'Disetujui' %}bg-emerald-100 text-emerald-700{% elif p.status == 'Ditolak' %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-700{% endif %}">
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold {% if p.status == 'Disetujui' %}bg-emerald-100 text-emerald-700{% elif p.status == 'Perlu Rekonsiliasi' %}bg-orange-100 text-orange-800{% elif p.status == 'Ditolak' %}bg-rose-100 text-rose-700{% elif p.status == 'Dibatalkan' %}bg-slate-100 text-slate-700{% else %}bg-amber-100 text-amber-700{% endif %}">
                                         {{ p.status }}
                                     </span>
                                 </td>
@@ -155,9 +119,18 @@
                         <p class="text-xs text-slate-400">{{ selected_payment.date }} • {{ selected_payment.method }}</p>
                     </div>
 
+                    {% if selected_payment.status == 'Perlu Rekonsiliasi' %}
+                    <div class="rounded-2xl bg-orange-50 border border-orange-200 p-4 space-y-1.5">
+                        <p class="text-xs font-bold text-orange-800 uppercase tracking-wider">Perlu Rekonsiliasi</p>
+                        <p class="text-xs text-orange-800 leading-relaxed">
+                            Pembayaran Midtrans tercatat berhasil atau membutuhkan penyesuaian saat status pesanan berada pada kondisi <span class="font-semibold">{{ selected_payment.order_status }}</span>. Pesanan tidak diaktifkan kembali secara otomatis dan perlu ditindaklanjuti secara manual (rekonsiliasi / refund).
+                        </p>
+                    </div>
+                    {% endif %}
+
                     <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-                        <p class="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">
-                            BUKTI TRANSFER SIMULASI
+                        <p class="text-[10px] font-bold {% if selected_payment.is_midtrans %}text-blue-600{% else %}text-emerald-600{% endif %} uppercase tracking-wider">
+                            {% if selected_payment.is_midtrans %}INFORMASI GATEWAY MIDTRANS SNAP{% else %}BUKTI TRANSFER SIMULASI{% endif %}
                         </p>
                         <h3 class="text-2xl font-bold text-slate-900">
                             {{ selected_payment.amount }}
@@ -167,7 +140,34 @@
                             <span class="font-semibold text-slate-700">{{ selected_payment.user }}</span>
                         </p>
 
-                        {% if selected_payment.proof_id %}
+                        {% if selected_payment.is_midtrans %}
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 text-xs">
+                            <div>
+                                <p class="text-slate-400">Status Transaksi Midtrans</p>
+                                <p class="font-semibold text-slate-800">{{ selected_payment.midtrans_transaction_status or '-' }}</p>
+                            </div>
+                            <div>
+                                <p class="text-slate-400">Kanal Pembayaran</p>
+                                <p class="font-semibold text-slate-800">{{ selected_payment.midtrans_payment_type or '-' }}</p>
+                            </div>
+                            <div>
+                                <p class="text-slate-400">ID Transaksi Midtrans</p>
+                                <p class="font-semibold text-slate-800 break-all">{{ selected_payment.midtrans_transaction_id or '-' }}</p>
+                            </div>
+                            <div>
+                                <p class="text-slate-400">Status Fraud / Notifikasi</p>
+                                <p class="font-semibold text-slate-800">{{ selected_payment.midtrans_fraud_status or '-' }} ({{ selected_payment.midtrans_notified_at }})</p>
+                            </div>
+                            <div>
+                                <p class="text-slate-400">Restorasi Stok Gateway</p>
+                                <p class="font-semibold text-slate-800">{{ 'Ya' if selected_payment.stock_restored_by_gateway else 'Tidak' }}</p>
+                            </div>
+                            <div>
+                                <p class="text-slate-400">Status Pembayaran Internal</p>
+                                <p class="font-semibold text-slate-800">{{ selected_payment.status }}</p>
+                            </div>
+                        </div>
+                        {% elif selected_payment.proof_id %}
                         <p class="text-xs text-slate-500">
                             Diunggah: {{ selected_payment.proof_date }}
                         </p>
@@ -246,6 +246,7 @@
                         </div>
                     </div>
 
+                    {% if not selected_payment.is_midtrans and selected_payment.status != 'Perlu Rekonsiliasi' %}
                     <form action="{{ url_for('admin.process_payment_action') }}" method="POST" class="space-y-4 pt-2">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="payment_id" value="{{ selected_payment.id }}">
@@ -258,6 +259,15 @@
                             <button type="submit" name="action" value="reject" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold py-2.5 rounded-xl transition shadow-sm">Tolak pembayaran</button>
                         </div>
                     </form>
+                    {% else %}
+                    <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
+                        {% if selected_payment.status == 'Perlu Rekonsiliasi' %}
+                        Aksi approval/penolakan transfer manual dinonaktifkan karena transaksi ini berstatus <span class="font-semibold text-orange-800">Perlu Rekonsiliasi</span>.
+                        {% else %}
+                        Pembayaran Midtrans Snap diverifikasi otomatis oleh notifikasi gateway; tombol persetujuan manual tidak berlaku.
+                        {% endif %}
+                    </div>
+                    {% endif %}
                 </div>
                 {% else %}
                 <div class="bg-white p-8 rounded-2xl border border-slate-200/80 shadow-sm text-center text-slate-400 text-xs italic">

@@ -1,0 +1,13 @@
+<!-- ==========================================================================
+     DECODER KUSTOM WAZUH SIEM - WELL-ARCHITECTED SOC 1 (PBL-RKS301)
+     Target: /var/ossec/etc/decoders/local_decoder.xml pada soc-siem (10.10.40.2)
+     Fungsi: Mendekode payload JSON Suricata (eve.json) yang dikirim melalui
+             BSD Syslog UDP 514 dari OPNsense (fw-edge & fw-internal) dengan
+             program_name "suricata", agar memicu Rule 86601 & custom rules
+             100106 / 100118 / 100133.
+     ========================================================================== -->
+
+<decoder name="json">
+  <program_name>^suricata$</program_name>
+  <plugin_decoder>JSON_Decoder</plugin_decoder>
+</decoder>

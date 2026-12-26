@@ -1,0 +1,57 @@
+[
+  {
+    "timestamp": "2026-12-25T17:43:54.715+0700",
+    "location": "10.10.40.1",
+    "rule_id": "87702",
+    "level": 10,
+    "srcip": "10.10.60.2",
+    "dstip": "10.10.10.2",
+    "dstport": "15",
+    "action": "block",
+    "full_log": "Dec 25 17:43:54 fw-internal.itcorner.id filterlog[96367]: 182,,,1439bf2f-9ffb-41ff-bab3-45d800977412,vlan0.60,match,block,in,4,0x0,,55,33039,0,none,6,tcp,44,10.10.60.2,10.10.10.2,40619,15,0,S,1761721171,,1024,,mss"
+  },
+  {
+    "timestamp": "2026-12-24T16:32:55.907+0700",
+    "location": "10.10.40.1",
+    "rule_id": "87702",
+    "level": 10,
+    "srcip": "10.10.60.2",
+    "dstip": "10.10.10.2",
+    "dstport": "32",
+    "action": "block",
+    "full_log": "Dec 24 16:32:55 fw-internal.itcorner.id filterlog[96367]: 182,,,1439bf2f-9ffb-41ff-bab3-45d800977412,vlan0.60,match,block,in,4,0x0,,47,31362,0,none,6,tcp,44,10.10.60.2,10.10.10.2,40017,32,0,S,1541122551,,1024,,mss"
+  },
+  {
+    "timestamp": "2026-12-23T22:32:35.004+0700",
+    "location": "10.10.40.1",
+    "rule_id": "87702",
+    "level": 10,
+    "srcip": "10.10.60.2",
+    "dstip": "8.8.8.8",
+    "dstport": "53",
+    "action": "block",
+    "full_log": "Dec 23 22:32:35 fw-internal.itcorner.id filterlog[46673]: 73,,,8204a174-6c70-4b97-98f5-f503e70fe731,vlan0.60,match,block,in,4,0x0,,64,40565,0,DF,17,udp,67,10.10.60.2,8.8.8.8,53666,53,47"
+  },
+  {
+    "timestamp": "2026-12-23T22:27:54.767+0700",
+    "location": "10.10.40.1",
+    "rule_id": "87702",
+    "level": 10,
+    "srcip": "10.10.60.2",
+    "dstip": "8.8.8.8",
+    "dstport": "53",
+    "action": "block",
+    "full_log": "Dec 23 22:27:54 fw-internal.itcorner.id filterlog[46673]: 73,,,8204a174-6c70-4b97-98f5-f503e70fe731,vlan0.60,match,block,in,4,0x0,,64,62607,0,DF,17,udp,67,10.10.60.2,8.8.8.8,50150,53,47"
+  },
+  {
+    "timestamp": "2026-12-23T22:23:53.745+0700",
+    "location": "10.10.40.1",
+    "rule_id": "87702",
+    "level": 10,
+    "srcip": "10.10.60.2",
+    "dstip": "8.8.8.8",
+    "dstport": "53",
+    "action": "block",
+    "full_log": "Dec 23 22:23:53 fw-internal.itcorner.id filterlog[46673]: 73,,,8204a174-6c70-4b97-98f5-f503e70fe731,vlan0.60,match,block,in,4,0x0,,64,61181,0,DF,17,udp,67,10.10.60.2,8.8.8.8,60477,53,47"
+  }
+]

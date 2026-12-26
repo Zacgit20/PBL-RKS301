@@ -1,0 +1,30 @@
+[Unit]
+Description=ITCorner.id SOC Interactive Telegram Bot (Read-Only ChatOps)
+Documentation=https://github.com/Zacgit20/PBL-RKS301
+After=network-online.target wazuh-manager.service wazuh-indexer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/etc/default/itcorner-soc-bot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/itcorner-soc-bot/itcorner_soc_bot.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+
+# Hardening (least privilege, strictly read-only runtime)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

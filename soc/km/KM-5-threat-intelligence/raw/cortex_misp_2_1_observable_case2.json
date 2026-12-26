@@ -1,0 +1,105 @@
+{
+  "captured_at_wib": "2026-12-25T22:50:00+0700",
+  "case_reference": "TheHive Case #2 (~41136160)",
+  "observable": {
+    "_id": "~41140256",
+    "data": "10.10.60.2",
+    "dataType": "ip",
+    "ioc": true,
+    "sighted": false,
+    "reports": {
+      "MISP_2_1": {
+        "taxonomies": [
+          {
+            "level": "suspicious",
+            "namespace": "MISP",
+            "predicate": "Search",
+            "value": "1 event(s)"
+          }
+        ]
+      }
+    }
+  },
+  "cortex_jobs_sample": [
+    {
+      "_id": "~4133056",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Failure",
+      "startDate": 1797240304712,
+      "endDate": 1797240312672
+    },
+    {
+      "_id": "~4137152",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Success",
+      "startDate": 1797240305511,
+      "endDate": 1797240510731
+    },
+    {
+      "_id": "~4227216",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Success",
+      "startDate": 1797241527030,
+      "endDate": 1797241533855
+    },
+    {
+      "_id": "~1626280",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Failure",
+      "startDate": 1797613106366,
+      "endDate": 1797613115250
+    },
+    {
+      "_id": "~1564896",
+      "analyzerName": "VirusTotal_GetReport_3_1",
+      "analyzerDefinition": "VirusTotal_GetReport_3_1",
+      "status": "Failure",
+      "startDate": 1797613109810,
+      "endDate": 1797613115250
+    },
+    {
+      "_id": "~41136136",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Success",
+      "startDate": 1797959401377,
+      "endDate": 1797959755096
+    },
+    {
+      "_id": "~290880",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Success",
+      "startDate": 1797959401377,
+      "endDate": 1797959755096
+    },
+    {
+      "_id": "~188632",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Failure",
+      "startDate": 1797959401075,
+      "endDate": 1797959407984
+    },
+    {
+      "_id": "~69768",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Failure",
+      "startDate": 1798042055186,
+      "endDate": 1798042062030
+    },
+    {
+      "_id": "~41017552",
+      "analyzerName": "MISP_2_1",
+      "analyzerDefinition": "MISP_2_1",
+      "status": "Success",
+      "startDate": 1798042055468,
+      "endDate": 1798042208144
+    }
+  ]
+}

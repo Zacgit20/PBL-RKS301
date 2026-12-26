@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manajemen Pesanan - ITCorner.id Admin</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
+
+    {% with active_page='orders' %}{% include "admin/_sidebar.html" %}{% endwith %}
+
+    <!-- AREA KONTEN UTAMA -->
+    <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-y-auto">
+        <header class="flex justify-between items-center mb-6">
+            <div class="text-xs text-slate-400 font-medium">
+                Manajemen toko / <span class="text-slate-700">Pesanan</span>
+            </div>
+            <div class="flex items-center gap-3">
+                <span class="text-xs font-semibold text-blue-600">{{ session.get('user_name', 'Admin') }} • Admin</span>
+            </div>
+        </header>
+
+        <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-900 mb-1">Manajemen status pesanan</h1>
+                <p class="text-xs text-slate-500">Perbarui status pemenuhan pesanan yang pembayarannya telah disetujui.</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <a href="{{ url_for('admin.admin_orders', status='Diproses') }}" class="bg-indigo-100 text-indigo-700 hover:bg-indigo-200 font-semibold text-xs px-3 py-1.5 rounded-lg border border-indigo-200 transition">
+                    {{ processing_count }} diproses
+                </a>
+                <a href="{{ url_for('admin.admin_orders', status='Dikirim') }}" class="bg-purple-100 text-purple-700 hover:bg-purple-200 font-semibold text-xs px-3 py-1.5 rounded-lg border border-purple-200 transition">
+                    {{ shipped_count }} dikirim
+                </a>
+            </div>
+        </div>
+
+        {% include "partials/flash_messages.html" %}
+
+        <!-- FILTER & PENCARIAN -->
+        <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm mb-8">
+            <form method="GET" action="{{ url_for('admin.admin_orders') }}" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Cari pesanan</label>
+                    <input type="text" name="q" value="{{ search_query }}" placeholder="Nomor pesanan, pelanggan, atau penerima..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Status pesanan</label>
+                    <select name="status" onchange="this.form.submit()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                        <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Semua status</option>
+                        <option value="Menunggu Pembayaran" {% if status_filter == 'Menunggu Pembayaran' %}selected{% endif %}>Menunggu Pembayaran</option>
+                        <option value="Diproses" {% if status_filter == 'Diproses' %}selected{% endif %}>Diproses</option>
+                        <option value="Dikirim" {% if status_filter == 'Dikirim' %}selected{% endif %}>Dikirim</option>
+                        <option value="Selesai" {% if status_filter == 'Selesai' %}selected{% endif %}>Selesai</option>
+                        <option value="Dibatalkan" {% if status_filter == 'Dibatalkan' %}selected{% endif %}>Dibatalkan</option>
+                    </select>
+                </div>
+                <div class="flex items-end">
+                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-xl transition shadow-sm">Cari</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- GRID DAFTAR & DETAIL PESANAN -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-slate-100 text-[11px] font-bold text-slate-400 uppercase">
+                                <th class="py-3 px-2">PESANAN</th>
+                                <th class="py-3 px-2">PELANGGAN</th>
+                                <th class="py-3 px-2">TOTAL</th>
+                                <th class="py-3 px-2">STATUS</th>
+                                <th class="py-3 px-2 text-right">AKSI</th>
+                            </tr>
+                        </thead>
+                        <tbody class="text-xs divide-y divide-slate-100 font-medium text-slate-700">
+                            {% for o in orders %}
+                            <tr class="hover:bg-slate-50/50 transition {% if selected_order and selected_order.id == o.id %}bg-blue-50/50{% endif %}">
+                                <td class="py-3.5 px-2 font-bold text-slate-900">
+                                    {{ o.id }}
+                                    <span class="block text-[10px] font-normal text-slate-400">{{ o.created_at }}</span>
+                                </td>
+                                <td class="py-3.5 px-2 text-slate-500">
+                                    {{ o.customer_name }}
+                                    <span class="block text-[10px] text-slate-400">Bayar: {{ o.payment_status }}</span>
+                                </td>
+                                <td class="py-3.5 px-2 font-semibold">{{ o.total_amount }}</td>
+                                <td class="py-3.5 px-2">
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold
+                                        {% if o.status == 'Diproses' %}bg-indigo-100 text-indigo-700
+                                        {% elif o.status == 'Dikirim' %}bg-purple-100 text-purple-700
+                                        {% elif o.status == 'Selesai' %}bg-emerald-100 text-emerald-700
+                                        {% elif o.status == 'Dibatalkan' %}bg-rose-100 text-rose-700
+                                        {% else %}bg-amber-100 text-amber-700{% endif %}">
+                                        {{ o.status }}
+                                    </span>
+                                    {% if o.courier_name %}
+                                    <span class="block text-[10px] text-slate-400 mt-0.5">{{ o.courier_name }}</span>
+                                    {% endif %}
+                                </td>
+                                <td class="py-3.5 px-2 text-right">
+                                    <a href="{{ url_for('admin.admin_orders', order=o.id, q=search_query, status=status_filter) }}" class="text-blue-600 hover:underline font-semibold">Detail</a>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" class="py-6 text-center text-slate-400 italic">Tidak ada pesanan ditemukan.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div id="order-detail-panel">
+                {% if selected_order %}
+                <div class="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
+                    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                        <div>
+                            <h2 class="text-lg font-bold text-slate-900">Pesanan #{{ selected_order.id }}</h2>
+                            <p class="text-xs text-slate-400 mt-0.5">{{ selected_order.created_at }} • {{ selected_order.customer_name }} ({{ selected_order.customer_email }})</p>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold
+                            {% if selected_order.status == 'Diproses' %}bg-indigo-100 text-indigo-700
+                            {% elif selected_order.status == 'Dikirim' %}bg-purple-100 text-purple-700
+                            {% elif selected_order.status == 'Selesai' %}bg-emerald-100 text-emerald-700
+                            {% elif selected_order.status == 'Dibatalkan' %}bg-rose-100 text-rose-700
+                            {% else %}bg-amber-100 text-amber-700{% endif %}">
+                            {{ selected_order.status }}
+                        </span>
+                    </div>
+
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">INFORMASI PENGIRIMAN &amp; PEMBAYARAN</p>
+                        <p><span class="text-slate-500">Penerima:</span> <span class="font-semibold text-slate-800">{{ selected_order.recipient_name }} ({{ selected_order.recipient_phone }})</span></p>
+                        <p><span class="text-slate-500">Alamat:</span> <span class="text-slate-700">{{ selected_order.shipping_address }}, {{ selected_order.district }}, {{ selected_order.city }}, {{ selected_order.province }} {{ selected_order.postal_code }}</span></p>
+                        {% if selected_order.customer_note %}
+                        <p><span class="text-slate-500">Catatan Customer:</span> <span class="text-slate-700">{{ selected_order.customer_note }}</span></p>
+                        {% endif %}
+                        <p><span class="text-slate-500">Pembayaran:</span> <span class="font-semibold">{{ selected_order.payment_method }}</span> —
+                            <span class="font-semibold {% if selected_order.payment_status == 'Disetujui' %}text-emerald-700{% elif selected_order.payment_status == 'Perlu Rekonsiliasi' %}text-orange-700{% else %}text-slate-700{% endif %}">
+                                {{ selected_order.payment_status }}
+                            </span>
+                        </p>
+                        {% if selected_order.cancel_status %}
+                        <p><span class="text-slate-500">Status Pembatalan Terakhir:</span> <span class="font-semibold text-amber-700">{{ selected_order.cancel_status }}</span></p>
+                        {% endif %}
+                    </div>
+
+                    <div class="border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <h3 class="text-xs font-bold text-slate-700 uppercase">Item Pesanan</h3>
+                        <div class="space-y-2 text-xs">
+                            {% for item in selected_order.order_items %}
+                            <div class="flex justify-between gap-3">
+                                <div>
+                                    <p class="font-semibold text-slate-800">{{ item.product_name }}</p>
+                                    <p class="text-slate-400">{{ item.quantity }} × {{ item.unit_price }}</p>
+                                </div>
+                                <p class="font-semibold text-slate-700 whitespace-nowrap">{{ item.subtotal }}</p>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <div class="border-t border-slate-100 pt-3 space-y-1.5 text-xs">
+                            <div class="flex justify-between text-slate-500">
+                                <span>Subtotal</span>
+                                <span>{{ selected_order.subtotal }}</span>
+                            </div>
+                            <div class="flex justify-between text-slate-500">
+                                <span>Ongkos kirim</span>
+                                <span>{{ selected_order.shipping_fee }}</span>
+                            </div>
+                            <div class="flex justify-between font-bold text-slate-900 pt-1">
+                                <span>Total</span>
+                                <span>{{ selected_order.total_amount }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="border border-slate-200 rounded-2xl p-4 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-slate-700 uppercase">Simulasi Pengiriman Kurir</h3>
+                            <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
+                                Simulasi Kurir Manual
+                            </span>
+                        </div>
+
+                        {% if selected_order.has_shipping_info %}
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+                            <p><span class="text-slate-500">Kurir:</span> <span class="font-semibold text-slate-800">{{ selected_order.courier_name or '-' }}</span></p>
+                            <p>
+                                <span class="text-slate-500">Nomor Resi:</span>
+                                <span class="font-semibold text-slate-800 break-all">
+                                    {% if selected_order.tracking_number %}{{ selected_order.tracking_number }}
+                                    {% elif selected_order.courier_name == 'Kurir Toko' %}Tidak menggunakan nomor resi (Kurir Toko)
+                                    {% else %}Belum tersedia{% endif %}
+                                </span>
+                            </p>
+                            {% if selected_order.shipping_note %}
+                            <p><span class="text-slate-500">Catatan Pengiriman:</span> <span class="text-slate-700 whitespace-pre-line break-words">{{ selected_order.shipping_note }}</span></p>
+                            {% endif %}
+                            {% if selected_order.shipping_updated_at %}
+                            <p><span class="text-slate-500">Diperbarui:</span> <span class="text-slate-700">{{ selected_order.shipping_updated_at }}</span></p>
+                            {% endif %}
+                            {% if selected_order.shipped_at %}
+                            <p><span class="text-slate-500">Waktu Dikirim:</span> <span class="text-slate-700">{{ selected_order.shipped_at }}</span></p>
+                            {% endif %}
+                            {% if selected_order.delivered_at %}
+                            <p><span class="text-slate-500">Waktu Selesai:</span> <span class="text-slate-700">{{ selected_order.delivered_at }}</span></p>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+
+                        {% if selected_order.has_pending_cancel %}
+                        <div class="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-800 space-y-1">
+                            <p class="font-bold">Pembaruan Status Ditahan</p>
+                            <p>Pesanan ini memiliki permintaan pembatalan yang menunggu keputusan Admin. Tinjau terlebih dahulu di halaman <a href="{{ url_for('admin.admin_cancellations') }}" class="underline font-semibold">Pembatalan</a>.</p>
+                        </div>
+                        {% elif selected_order.can_edit_shipping %}
+                        <form method="POST" action="{{ url_for('admin.update_order_status') }}" class="space-y-3">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="order_id" value="{{ selected_order.id }}">
+                            <input type="hidden" name="shipping_form_submitted" value="1">
+
+                            <div>
+                                <label for="courier_name" class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Nama kurir</label>
+                                <select id="courier_name" name="courier_name" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                                    <option value="">-- Pilih kurir --</option>
+                                    {% for courier in courier_choices %}
+                                    <option value="{{ courier }}" {% if selected_order.courier_name == courier %}selected{% endif %}>{{ courier }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label for="tracking_number" class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                    Nomor resi <span class="normal-case font-normal text-slate-400">(opsional untuk Kurir Toko)</span>
+                                </label>
+                                <input type="text" id="tracking_number" name="tracking_number" maxlength="100" value="{{ selected_order.tracking_number or '' }}" placeholder="Contoh: JNE-SIM-123456" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                            </div>
+
+                            <div>
+                                <label for="shipping_note" class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Catatan pengiriman <span class="normal-case font-normal text-slate-400">(opsional)</span></label>
+                                <textarea id="shipping_note" name="shipping_note" rows="2" maxlength="500" placeholder="Catatan untuk pelanggan mengenai pengiriman..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">{{ selected_order.shipping_note or '' }}</textarea>
+                            </div>
+
+                            <p class="text-[11px] text-slate-400">
+                                Data kurir dan nomor resi merupakan simulasi manual, bukan pelacakan otomatis API ekspedisi.
+                            </p>
+
+                            <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                                <button type="submit" name="action_type" value="save_shipping" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition shadow-sm">
+                                    Simpan Informasi Pengiriman
+                                </button>
+                                {% if selected_order.next_status == 'Dikirim' %}
+                                <button type="submit" name="target_status" value="Dikirim" class="flex-1 bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition shadow-sm">
+                                    Tandai Pesanan Dikirim
+                                </button>
+                                {% endif %}
+                            </div>
+                        </form>
+
+                        {% if selected_order.next_status == 'Selesai' %}
+                        <form method="POST" action="{{ url_for('admin.update_order_status') }}" class="pt-1 border-t border-slate-100">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="order_id" value="{{ selected_order.id }}">
+                            <input type="hidden" name="target_status" value="Selesai">
+                            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition shadow-sm">
+                                Tandai Pesanan Selesai
+                            </button>
+                        </form>
+                        {% endif %}
+                        {% elif selected_order.status == 'Dibatalkan' %}
+                        <div class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-700">
+                            Pesanan telah dibatalkan sehingga tidak dapat masuk ke proses pengiriman.
+                        </div>
+                        {% elif selected_order.payment_status != 'Disetujui' %}
+                        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
+                            Pengiriman dan status tidak dapat diperbarui karena pembayaran berstatus <span class="font-semibold">{{ selected_order.payment_status }}</span> (harus <span class="font-semibold">Disetujui</span>).
+                        </div>
+                        {% elif selected_order.status == 'Menunggu Pembayaran' %}
+                        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
+                            Pesanan masih berstatus <span class="font-semibold">Menunggu Pembayaran</span> dan belum dapat masuk ke proses pengiriman.
+                        </div>
+                        {% else %}
+                        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
+                            Pesanan berada pada status akhir (<span class="font-semibold">{{ selected_order.status }}</span>).
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    {% if selected_order.shipping_history %}
+                    <div class="border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <h3 class="text-xs font-bold text-slate-700 uppercase">Riwayat Pengiriman</h3>
+                        <ol class="space-y-3 text-xs">
+                            {% for event in selected_order.shipping_history %}
+                            <li class="flex items-start gap-3">
+                                <span class="mt-1 w-2.5 h-2.5 rounded-full shrink-0
+                                    {% if event.state == 'cancelled' %}bg-rose-500
+                                    {% elif event.state == 'current' %}bg-blue-600
+                                    {% else %}bg-emerald-500{% endif %}"></span>
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap justify-between gap-2">
+                                        <p class="font-semibold text-slate-800">{{ event.title }}</p>
+                                        {% if event.timestamp %}
+                                        <span class="text-[11px] text-slate-400">{{ event.timestamp }}</span>
+                                        {% endif %}
+                                    </div>
+                                    <p class="text-slate-500 mt-0.5 break-words">{{ event.detail }}</p>
+                                </div>
+                            </li>
+                            {% endfor %}
+                        </ol>
+                    </div>
+                    {% endif %}
+                </div>
+                {% else %}
+                <div class="bg-white p-8 rounded-2xl border border-slate-200/80 shadow-sm text-center text-slate-400 text-xs italic">
+                    Pilih salah satu pesanan dari daftar di samping untuk melihat detail.
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </main>
+</body>
+</html>

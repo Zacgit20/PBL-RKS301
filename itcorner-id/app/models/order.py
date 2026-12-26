@@ -73,6 +73,36 @@ class Order(db.Model):
         nullable=True
     )
 
+    courier_name = db.Column(
+        db.String(50),
+        nullable=True
+    )
+
+    tracking_number = db.Column(
+        db.String(100),
+        nullable=True
+    )
+
+    shipping_note = db.Column(
+        db.String(500),
+        nullable=True
+    )
+
+    shipping_updated_at = db.Column(
+        db.DateTime,
+        nullable=True
+    )
+
+    shipped_at = db.Column(
+        db.DateTime,
+        nullable=True
+    )
+
+    delivered_at = db.Column(
+        db.DateTime,
+        nullable=True
+    )
+
     created_at = db.Column(
         db.DateTime,
         nullable=False,

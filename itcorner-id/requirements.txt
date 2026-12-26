@@ -16,6 +16,7 @@ email-validator==2.2.0
 
 # Security and rate limiting
 Flask-Limiter[redis]==4.1.1
+redis==7.4.1
 
 # Image processing
 Pillow==13.0.0

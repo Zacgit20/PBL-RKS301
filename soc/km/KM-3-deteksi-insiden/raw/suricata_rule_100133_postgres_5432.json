@@ -1,0 +1,101 @@
+{
+  "_index": "wazuh-alerts-4.x-2026.12.25",
+  "_id": "g4TMrKIBftaCFiwzm5mC",
+  "_score": null,
+  "_source": {
+    "predecoder": {
+      "hostname": "fw-internal.itcorner.id",
+      "program_name": "suricata",
+      "timestamp": "Dec 25 17:43:38"
+    },
+    "input": {
+      "type": "log"
+    },
+    "agent": {
+      "name": "soc-siem",
+      "id": "000"
+    },
+    "manager": {
+      "name": "soc-siem"
+    },
+    "data": {
+      "ip_v": "4",
+      "in_iface": "vmx1",
+      "src_ip": "10.10.60.2",
+      "src_port": "52232",
+      "community_id": "1:8nsnZH78cjLzwiBQS3rGKanKeyY=",
+      "event_type": "alert",
+      "vlan": [
+        60
+      ],
+      "alert": {
+        "severity": "1",
+        "signature_id": "1000003",
+        "rev": "1",
+        "gid": "1",
+        "signature": "ITCORNER-IDS Unauthorized Direct Database Access Attempt",
+        "action": "allowed",
+        "category": "Potential Corporate Privacy Violation"
+      },
+      "flow_id": "2974174996961.000000",
+      "dest_ip": "10.10.30.2",
+      "proto": "TCP",
+      "dest_port": "5432",
+      "pkt_src": "wire/pcap",
+      "flow": {
+        "src_ip": "10.10.60.2",
+        "src_port": "52232",
+        "pkts_toserver": "2",
+        "dest_ip": "10.10.30.2",
+        "start": "2026-12-25T17:43:36.918196+0700",
+        "bytes_toclient": "0",
+        "bytes_toserver": "156",
+        "pkts_toclient": "0",
+        "dest_port": "5432"
+      },
+      "timestamp": "2026-12-25T17:43:37.924541+0700",
+      "direction": "to_server"
+    },
+    "rule": {
+      "firedtimes": 2,
+      "mail": true,
+      "level": 12,
+      "description": "ITCorner SOC: Percobaan Akses Langsung Tanpa Izin ke PostgreSQL (10.10.30.2:5432)",
+      "groups": [
+        "itcorner",
+        "soc",
+        "suricata"
+      ],
+      "mitre": {
+        "technique": [
+          "Network Service Discovery"
+        ],
+        "id": [
+          "T1046"
+        ],
+        "tactic": [
+          "Discovery"
+        ]
+      },
+      "id": "100133"
+    },
+    "location": "10.10.40.1",
+    "decoder": {
+      "name": "json"
+    },
+    "id": "1798195418.21016166",
+    "full_log": "Dec 25 17:43:38 fw-internal.itcorner.id suricata[18973]: {\"timestamp\":\"2026-12-25T17:43:37.924541+0700\",\"flow_id\":2974174996961,\"in_iface\":\"vmx1\",\"event_type\":\"alert\",\"vlan\":[60],\"src_ip\":\"10.10.60.2\",\"src_port\":52232,\"dest_ip\":\"10.10.30.2\",\"dest_port\":5432,\"proto\":\"TCP\",\"ip_v\":4,\"pkt_src\":\"wire/pcap\",\"community_id\":\"1:8nsnZH78cjLzwiBQS3rGKanKeyY=\",\"alert\":{\"action\":\"allowed\",\"gid\":1,\"signature_id\":1000003,\"rev\":1,\"signature\":\"ITCORNER-IDS Unauthorized Direct Database Access Attempt\",\"category\":\"Potential Corporate Privacy Violation\",\"severity\":1},\"direction\":\"to_server\",\"flow\":{\"pkts_toserver\":2,\"pkts_toclient\":0,\"bytes_toserver\":156,\"bytes_toclient\":0,\"start\":\"2026-12-25T17:43:36.918196+0700\",\"src_ip\":\"10.10.60.2\",\"dest_ip\":\"10.10.30.2\",\"src_port\":52232,\"dest_port\":5432}}",
+    "timestamp": "2026-12-25T17:43:38.497+0700"
+  },
+  "fields": {
+    "data.timestamp": [
+      "2026-12-25T10:43:37.924Z"
+    ],
+    "timestamp": [
+      "2026-12-25T10:43:38.497Z"
+    ]
+  },
+  "sort": [
+    1798195418497
+  ]
+}

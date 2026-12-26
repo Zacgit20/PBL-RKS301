@@ -1,0 +1,55 @@
+{
+  "policies": [
+    {
+      "_id": "wazuh-alerts-retention-policy",
+      "_seq_no": 0,
+      "_primary_term": 1,
+      "policy": {
+        "policy_id": "wazuh-alerts-retention-policy",
+        "description": "Kebijakan retensi log wazuh alerts minimal 7 hari",
+        "last_updated_time": 1794126713790,
+        "schema_version": 21,
+        "error_notification": null,
+        "default_state": "hot",
+        "states": [
+          {
+            "name": "hot",
+            "actions": [],
+            "transitions": [
+              {
+                "state_name": "delete",
+                "conditions": {
+                  "min_index_age": "7d"
+                }
+              }
+            ]
+          },
+          {
+            "name": "delete",
+            "actions": [
+              {
+                "retry": {
+                  "count": 3,
+                  "backoff": "exponential",
+                  "delay": "1m"
+                },
+                "delete": {}
+              }
+            ],
+            "transitions": []
+          }
+        ],
+        "ism_template": [
+          {
+            "index_patterns": [
+              "wazuh-alerts-*"
+            ],
+            "priority": 100,
+            "last_updated_time": 1794126713790
+          }
+        ]
+      }
+    }
+  ],
+  "total_policies": 1
+}

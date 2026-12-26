@@ -1,28 +1,60 @@
 #!/usr/bin/env python3
 """
 Skrip Integrasi Real-Time Alerting Wazuh SIEM ke Telegram Bot API
-Proyek: PBL-RKS301 - ITCorner.id (Well Architected SOC 1)
+Proyek: PBL-RKS301 - Well-Architected SOC 1 (ITCorner.id)
 Lokasi di Server Wazuh (10.10.40.2): /var/ossec/integrations/custom-telegram
 """
 
+from datetime import datetime, timedelta, timezone
 import html
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
+
+BULAN_ID = (
+    "",
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+)
+WIB_TZ = timezone(timedelta(hours=7))
+
+
+def format_timestamp_wib(raw_ts: str) -> str:
+    """Format timestamp ISO 8601 Wazuh menjadi format ringkas WIB (mis. 25 Des 2026, 18:30:40 WIB)."""
+    if not raw_ts or raw_ts == "N/A":
+        return raw_ts or "N/A"
+    try:
+        normalized = str(raw_ts).strip()
+        if normalized.endswith("Z"):
+            normalized = normalized[:-1] + "+00:00"
+        normalized = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", normalized)
+        dt = datetime.fromisoformat(normalized).astimezone(WIB_TZ)
+        return f"{dt.day:02d} {BULAN_ID[dt.month]} {dt.year}, {dt:%H:%M:%S} WIB"
+    except Exception:
+        return str(raw_ts)
 
 
 def extract_src_ip(alert_json: dict) -> str:
     data = alert_json.get("data", {}) or {}
     transaction = data.get("transaction", {}) if isinstance(data.get("transaction"), dict) else {}
-    return (
+    flow = data.get("flow", {}) if isinstance(data.get("flow"), dict) else {}
+    ip = (
         data.get("srcip")
         or data.get("src_ip")
+        or flow.get("src_ip")
+        or data.get("src_host")
         or data.get("client_ip")
         or transaction.get("client_ip")
-        or "Tidak diketahui"
     )
+    if ip:
+        return str(ip)
+    syscheck = alert_json.get("syscheck", {}) or {}
+    if isinstance(syscheck, dict) and syscheck.get("path"):
+        return f"Lokal host (FIM: {syscheck['path']})"
+    return "Lokal host (event non-jaringan)"
 
 
 def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str = "") -> None:
@@ -31,14 +63,15 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
 
     rule = alert_json.get("rule", {}) or {}
     agent = alert_json.get("agent", {}) or {}
+    predecoder = alert_json.get("predecoder", {}) or {}
 
     rule_id = html.escape(str(rule.get("id", "N/A")))
     severity_level = html.escape(str(rule.get("level", "N/A")))
     description = html.escape(str(rule.get("description", "Tidak ada deskripsi")))
-    agent_name = html.escape(str(agent.get("name", "Unknown Host")))
-    agent_ip = html.escape(str(agent.get("ip", "Unknown IP")))
+    agent_name = html.escape(str(predecoder.get("hostname") or agent.get("name", "Unknown Host")))
+    agent_ip = html.escape(str(agent.get("ip") or alert_json.get("location", "10.10.40.2")))
     src_ip = html.escape(str(extract_src_ip(alert_json)))
-    timestamp = html.escape(str(alert_json.get("timestamp", "N/A")))
+    timestamp = html.escape(format_timestamp_wib(str(alert_json.get("timestamp", "N/A"))))
 
     if "|" in api_key:
         bot_token, chat_id = api_key.split("|", 1)
@@ -63,7 +96,7 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
         "🚨 <b>ITCORNER.ID SOC SECURITY ALERT</b> 🚨\n\n"
         f"• <b>Rule ID:</b> <code>{rule_id}</code>\n"
         f"• <b>Tingkat Keparahan (Level):</b> <code>{severity_level}</code>\n"
-        f"• <b>Sumber Kejadian (Agent):</b> <code>{agent_name} ({agent_ip})</code>\n"
+        f"• <b>Sumber Kejadian (Sensor):</b> <code>{agent_name} ({agent_ip})</code>\n"
         f"• <b>IP Penyerang / Sumber:</b> <code>{src_ip}</code>\n"
         f"• <b>Waktu Kejadian:</b> <code>{timestamp}</code>\n"
         f"• <b>Ringkasan Event:</b> {description}\n\n"

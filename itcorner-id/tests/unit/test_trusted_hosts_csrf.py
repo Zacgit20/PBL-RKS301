@@ -74,3 +74,16 @@ def test_handle_csrf_error_logs_reason_without_secrets(hardened_app, caplog):
     assert "The CSRF token is missing." in caplog.text
     assert "session=" not in caplog.text.lower()
     assert "csrf_token=" not in caplog.text.lower()
+
+
+def test_sqlalchemy_engine_applies_pool_pre_ping_and_recycle():
+    from app.extensions import db
+
+    assert prod_app.config["SQLALCHEMY_ENGINE_OPTIONS"] == {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+    }
+    with prod_app.app_context():
+        pool = db.engine.pool
+        assert pool._pre_ping is True
+        assert pool._recycle == 300

@@ -1,0 +1,32 @@
+# Bukti Uji Negatif Deteksi Insiden (Harus 0 Alert) — KM-3
+# Timestamp (ISO 8601 WIB): 2026-12-25T23:16:00+0700
+# Sumber Uji: web-server (10.10.10.2) -> BunkerWeb / itcorner.id & PostgreSQL (10.10.30.2:5432)
+# Verifikasi Alert: soc-siem (10.10.40.2) — OpenSearch wazuh-alerts-*/_count (now-2m)
+
+=== [Catatan Jujur SOP #3] Uji Akses Awal via IP Mentah (Strict Host Header) ===
+# Akses langsung ke https://10.10.10.2/ tanpa Host: itcorner.id ditolak HTTP 400
+# oleh kebijakan hardening strict Host header pada BunkerWeb 1.6.20:
+GET https://10.10.10.2/              -> HTTP 400
+GET https://10.10.10.2/search?q=ram  -> HTTP 400
+GET https://10.10.10.2/login         -> HTTP 400
+
+=== [N1] Akses Normal Halaman Utama & Pencarian Aman (via Host: itcorner.id) ===
+GET https://itcorner.id/             -> HTTP 200
+GET https://itcorner.id/search?q=ram -> HTTP 404
+
+=== [N2] Akses Normal Halaman /login (bukan brute-force) ===
+GET https://itcorner.id/login        -> HTTP 200
+
+=== [N3] Koneksi Database Sah dari web-server (10.10.10.2) ke PostgreSQL (10.10.30.2:5432) ===
+Connection to 10.10.30.2 5432 port [tcp/postgresql] succeeded!
+
+=== [N-CHECK] Query OpenSearch (now-2m, rules 100101/100102/100104/100105/100106/100133) ===
+{
+    "count": 0,
+    "_shards": {
+        "total": 60,
+        "successful": 59,
+        "skipped": 0,
+        "failed": 0
+    }
+}

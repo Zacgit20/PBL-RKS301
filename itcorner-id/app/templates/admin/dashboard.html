@@ -7,39 +7,12 @@
     <title>Ringkasan Transaksi - ITCorner.id Admin</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-50 text-slate-800 flex min-h-screen font-sans">
+<body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
-    <!-- SIDEBAR KIRI -->
-    <aside class="w-64 bg-slate-900 text-white p-6 flex flex-col justify-between flex-shrink-0 min-h-screen">
-        <div>
-            <div class="flex items-center gap-2 mb-6">
-                <span class="font-bold text-xl tracking-tight">ITCorner.id</span>
-            </div>
-
-            <div class="inline-block bg-blue-600 text-xs font-bold px-2.5 py-1 rounded mb-6 uppercase tracking-wider">
-                RUANG ADMIN
-            </div>
-
-            <nav class="space-y-4 text-sm font-medium">
-    <a href="{{ url_for('admin.admin_dashboard') }}" class="block text-blue-400 font-semibold">● Ringkasan</a>
-    <a href="{{ url_for('admin.admin_products') }}" class="block text-slate-400 hover:text-white transition">Produk</a>
-    <a href="{{ url_for('admin.admin_users') }}" class="block text-slate-400 hover:text-white transition">Akun</a>
-    <a href="{{ url_for('admin.admin_payments') }}" class="block text-slate-400 hover:text-white transition">Approval pembayaran</a>
-    <a href="{{ url_for('admin.admin_reports') }}" class="block text-slate-400 hover:text-white transition">Laporan</a>
-    <a href="{{ url_for('admin.admin_activation_requests') }}" class="block text-slate-400 hover:text-white transition">Aktivasi Akun</a>
-</nav>
-        </div>
-
-        <div class="text-xs text-slate-500 space-y-1 pt-6 border-t border-slate-800">
-            <p class="font-bold text-slate-400 uppercase tracking-wider">RUANG KERJA TOKO</p>
-            <p>ITCorner.id • Jakarta</p>
-            <p class="mt-2 text-[10px] text-slate-600">Data dashboard dari database ITCorner.id.</p>
-            <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium">← Lihat Toko (Pelanggan)</a>
-        </div>
-    </aside>
+    {% with active_page='dashboard' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- KONTEN UTAMA -->
-    <main class="flex-1 p-8 overflow-y-auto">
+    <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-y-auto">
 
         <header class="flex justify-between items-center mb-6">
             <div class="text-xs text-slate-400 font-medium">
@@ -129,7 +102,10 @@
 
         <!-- DISTRIBUSI STATUS PESANAN -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm mb-6">
-            <h3 class="text-xs font-bold text-slate-700 uppercase mb-4">Distribusi status pesanan</h3>
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-xs font-bold text-slate-700 uppercase">Distribusi status pesanan</h3>
+                <a href="{{ url_for('admin.admin_orders') }}" class="text-xs font-semibold text-blue-600 hover:underline">Kelola pesanan →</a>
+            </div>
 
             <div class="grid grid-cols-2 md:grid-cols-6 gap-4 text-center">
 
@@ -145,12 +121,12 @@
 
                 <div class="p-3 rounded-xl bg-indigo-50/50 border border-indigo-100">
                     <p class="text-[10px] text-indigo-600 font-semibold mb-1">Diproses</p>
-                    <p class="text-xl font-bold text-slate-900">0</p>
+                    <p class="text-xl font-bold text-slate-900">{{ status_counts.diproses }}</p>
                 </div>
 
                 <div class="p-3 rounded-xl bg-purple-50/50 border border-purple-100">
                     <p class="text-[10px] text-purple-600 font-semibold mb-1">Dikirim</p>
-                    <p class="text-xl font-bold text-slate-900">0</p>
+                    <p class="text-xl font-bold text-slate-900">{{ status_counts.dikirim }}</p>
                 </div>
 
                 <div class="p-3 rounded-xl bg-blue-50/50 border border-blue-100">

@@ -95,14 +95,16 @@ docker compose up -d
 
 ### 5. Integrasi Wazuh SIEM (`10.10.40.2`) → TheHive 5 (`10.10.40.3`)
 Lihat skrip dan konfigurasi pada:
-- `itcorner-id/config/wazuh/custom-w2thive`
-- `itcorner-id/config/wazuh/ossec_thehive_integration.conf`
+- `soc/wazuh/custom-w2thive`
+- `soc/wazuh/ossec_thehive_integration.conf`
 
 ### 6. Verifikasi End-to-End Teruji
-1. Alert Wazuh Level ≥ 10 terkirim otomatis melalui `wazuh-integratord` (`custom-w2thive`) ke `http://10.10.40.3:9000/api/v1/alert` lengkap dengan ekstraksi observable IP & URI.
-2. Analis mempromosikan Alert menjadi Case di organisasi `ITCorner-SOC`.
+1. Alert Wazuh Level ≥ 10 terkirim otomatis melalui `wazuh-integratord` (`custom-w2thive`, mendukung ekstraksi `srcip`/`client_ip`/`src_ip`/`src_host` termasuk Cowrie & OpenCanary) ke `http://10.10.40.3:9000/api/v1/alert` lengkap dengan observable IP & URI.
+2. **5 Case Templates TheHive 5 (`ITCorner-SOC`) terpasang live** (masing-masing 5 tasks NIST SP 800-61 dalam bahasa Inggris): `ITCorner-Web-Attack`, `ITCorner-Auth-BruteForce`, `ITCorner-Network-Lateral`, `ITCorner-Backup-Integrity` (`TLP:RED`), dan `ITCorner-Honeypot-Deception`.
 3. Cortex (`http://cortex:9001`) menjalankan analyzer **`MISP_2_1`** (query `https://10.10.40.3`) dan **`VirusTotal_GetReport_3_1`**, serta modul MISP **`virustotal_public`** memperkaya attribute IoC.
-4. Case ditutup dengan resolusi `TruePositive` / `NoImpact` dan metrik waktu (*Detection, Triage, Resolution*).
+4. **Containment OPNsense (`fw-internal`) terverifikasi:** Alias `SOC_BLOCKED_IPS` + Floating Rule `SOC Containment - Block SOC_BLOCKED_IPS` (`Quick` + `Log`) berhasil memutus koneksi `10.10.60.2` ke `https://10.10.10.2` (timeout total).
+5. **4 Case Closed (`True Positive`, `Impact: No`) terverifikasi live** — Case `#1` (baseline smoke test `TH-01`), Case `#2` (Drill 1 Outsider SQLi/XSS `TH-01`/`TH-02`, 2 linked alerts, 5/5 tasks, `33m 43s`), Case `#3` (Drill 2 Insider `/admin` `TH-07`, 1 linked alert, 5/5 tasks, `6m 15s`), dan Case `#4` (Drill 3 VM 13 Cowrie Honeypot `TH-11`, 8 linked alerts `100111–100113`, 5/5 tasks, `22m`).
+6. **KM-7 False Positive Tuning aktif di `soc-siem`:** `Rule 100130` (Level 3) menyaring **84.530 event/hari** (18 Des 2026) dan akumulasi **637.365 hits** hingga 24 Des 2026 dari noise `TCP 7680` VLAN 50 (uji non-regresi `TCP 5432` tetap memicu `Rule 87702` Level 10), ditambah `Rule 100131` (`apt-helper` di `db-backup`) dan `Rule 100132` (`/etc/cups/subscriptions.conf`).
 
 ---
 
@@ -110,6 +112,6 @@ Lihat skrip dan konfigurasi pada:
 
 - [IR-RUNBOOK.md](incident-response/IR-RUNBOOK.md) — Master Incident Response Runbook berbasis NIST SP 800-61 untuk arsitektur **13 VM (RPP Rev.4)** (RACI 5 anggota, SLA P1–P4, alur eskalasi, dan prosedur rollback/restore).
 - [PLAYBOOKS-TH01-TH12.md](incident-response/PLAYBOOKS-TH01-TH12.md) — 12 playbook operasional terperinci untuk skenario `TH-01` s.d. `TH-12` (termasuk **VM 13 Honeypot Sensor Cowrie & OpenCanary**).
-- [POST-INCIDENT-REPORT-TEMPLATE.md](incident-response/POST-INCIDENT-REPORT-TEMPLATE.md) — Template kosong PIR + contoh terisi aktual dari simulasi lab Case `#1` (`TH-01`).
-- [FALSE-POSITIVE-TUNING.md](incident-response/FALSE-POSITIVE-TUNING.md) — Pedoman dan format pelaporan False Positive Tuning (KM-7).
-- [THEHIVE-CASE-TEMPLATES.md](incident-response/THEHIVE-CASE-TEMPLATES.md) — Spesifikasi 5 Case Template siap pakai di TheHive 5 (`ITCorner-SOC`, termasuk `ITCorner-Honeypot-Deception`).
+- [POST-INCIDENT-REPORT-TEMPLATE.md](incident-response/POST-INCIDENT-REPORT-TEMPLATE.md) — Template kosong PIR + contoh terisi Case `#1` + rekap & laporan **3 Live IR Drills (Cases `#2`, `#3`, `#4`)**.
+- [FALSE-POSITIVE-TUNING.md](incident-response/FALSE-POSITIVE-TUNING.md) — Pedoman KM-7 + **3 kasus tuning terverifikasi live (`Rule 100130`, `100131`, `100132`)** lengkap dengan bukti `wazuh-logtest` & metrik dashboard.
+- [THEHIVE-CASE-TEMPLATES.md](incident-response/THEHIVE-CASE-TEMPLATES.md) — Spesifikasi **5 Case Template berbahasa Inggris** yang telah terpasang live di TheHive 5 (`ITCorner-SOC`).

@@ -1,0 +1,61 @@
+# Bukti Konfigurasi & Eksekusi Respons Otomatis / Integrasi — KM-6
+# Timestamp (ISO 8601 WIB): 2026-12-25T23:24:00+0700
+# Host: soc-siem (10.10.40.2)
+# Catatan: Baris api_key pada ossec.conf sengaja di-exclude (grep -v "api_key").
+
+=== [1] Konfigurasi Integrasi Otomatis & Whitelist (ossec.conf) ===
+195:    <white_list>127.0.0.1</white_list>
+196:    <white_list>^localhost.localdomain$</white_list>
+197:    <white_list>127.0.0.53</white_list>
+198-  </global>
+199-
+200-  <command>
+201-    <name>disable-account</name>
+202-    <executable>disable-account</executable>
+203-    <timeout_allowed>yes</timeout_allowed>
+204-  </command>
+205-
+--
+242:  <active-response>
+243-    active-response options here
+244-  </active-response>
+245-  -->
+246-
+247-  <!-- Log analysis -->
+248-  <localfile>
+249-    <log_format>command</log_format>
+250-    <command>df -P</command>
+--
+335:  <integration>
+336-    <name>custom-telegram</name>
+338-    <level>10</level>
+339-    <alert_format>json</alert_format>
+340-  </integration>
+341-
+342:  <integration>
+343-    <name>custom-w2thive</name>
+344-    <hook_url>http://10.10.40.3:9000/api/v1/alert</hook_url>
+346-    <level>10</level>
+347-    <alert_format>json</alert_format>
+348-  </integration>
+349-
+350-</ossec_config>
+
+=== [2] Bukti Raw Eksekusi custom-w2thive / integratord ===
+/var/ossec/logs/ossec.log:2026/12/25 06:41:03 wazuh-integratord: ERROR: Unable to run integration for custom-telegram -> integrations
+/var/ossec/logs/ossec.log:2026/12/25 06:41:03 wazuh-integratord: ERROR: While running custom-telegram -> integrations. Output: [ERROR] Gagal mengirim alert ke Telegram: <urlopen error [Errno -3] Temporary failure in name resolution>
+/var/ossec/logs/ossec.log:2026/12/25 06:41:19 wazuh-integratord: INFO: Enabling integration for: 'custom-telegram'.
+/var/ossec/logs/ossec.log:2026/12/25 06:41:19 wazuh-integratord: INFO: Enabling integration for: 'custom-w2thive'.
+/var/ossec/logs/ossec.log:2026/12/25 17:41:28 wazuh-integratord: INFO: Enabling integration for: 'custom-telegram'.
+/var/ossec/logs/ossec.log:2026/12/25 17:41:28 wazuh-integratord: INFO: Enabling integration for: 'custom-w2thive'.
+/var/ossec/logs/ossec.log:2026/12/25 18:58:53 wazuh-integratord: INFO: Enabling integration for: 'custom-telegram'.
+/var/ossec/logs/ossec.log:2026/12/25 18:58:53 wazuh-integratord: INFO: Enabling integration for: 'custom-w2thive'.
+
+=== [3] Bukti Raw active-responses.log ===
+Sun Nov  8 04:19:12 PM WIB 2026 active-response/bin/restart.sh manager
+
+=== [Referensi Silang Bukti Eksekusi Real-Time custom-w2thive (< 1s)] ===
+# Tercatat pada ../../KM-4-triase-tiket-dan-fp-tuning/raw/thehive_cases_1_to_4.json:
+# - Case #2 (SQLi/XSS, Rule 100101): timeToDetect = 23 ms
+# - Case #3 (/admin, Rule 100104):   timeToDetect = 4 ms
+# - Case #4 (Cowrie, Rule 100112):   timeToDetect = 3 ms

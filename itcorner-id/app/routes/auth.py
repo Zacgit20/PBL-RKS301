@@ -548,7 +548,7 @@ def reset_password(token):
             )
 
             flash(
-                "Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.",
+                "Kata sandi diperbarui. Silakan masuk kembali.",
                 "success"
             )
             return _no_referrer(redirect(url_for('auth.login')))

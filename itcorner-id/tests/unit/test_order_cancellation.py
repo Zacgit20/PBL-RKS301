@@ -23,6 +23,7 @@ from app.models import (
     OrderCancellationRequest,
     OrderItem,
     Payment,
+    PaymentProof,
     Product,
     User,
 )
@@ -682,3 +683,177 @@ def test_upload_payment_proof_blocked_when_order_not_waiting_payment(cancel_app)
     )
     assert resp.status_code == 200
     assert "hanya dapat diunggah untuk pesanan berstatus Menunggu Pembayaran" in resp.get_data(as_text=True)
+
+
+def test_approved_cancellation_reverts_payment_and_excludes_from_revenue_and_reviews(cancel_app):
+    from app.models import ProductReview
+
+    cust_a_id = _get_user_id(cancel_app, "cust.a@example.com")
+    admin_id = _get_user_id(cancel_app, "admin@example.com")
+
+    _seed_order(
+        cancel_app,
+        user_id=cust_a_id,
+        order_id="ORD-REV-EXCL",
+        order_status="Diproses",
+        payment_status="Disetujui",
+        minutes_ago=10,
+        quantity=2,
+    )
+    _seed_order(
+        cancel_app,
+        user_id=cust_a_id,
+        order_id="ORD-LEGACY-CANC",
+        order_status="Dibatalkan",
+        payment_status="Disetujui",
+        minutes_ago=20,
+        quantity=1,
+    )
+
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    with cancel_app.app_context():
+        p1 = Payment.query.filter_by(order_id="ORD-REV-EXCL").first()
+        p2 = Payment.query.filter_by(order_id="ORD-LEGACY-CANC").first()
+        p1.approved_at = now_naive
+        p2.approved_at = now_naive
+        p1.payment_date = now_naive
+        p2.payment_date = now_naive
+        product = Product.query.first()
+        product_id = product.id
+        order_item = OrderItem.query.filter_by(order_id="ORD-REV-EXCL").first()
+        order_item_id = order_item.id
+        cancel_req = OrderCancellationRequest(
+            order_id="ORD-REV-EXCL",
+            user_id=cust_a_id,
+            reason_category="Berubah pikiran",
+            previous_order_status="Diproses",
+            status="Menunggu Persetujuan",
+        )
+        db.session.add(cancel_req)
+        db.session.commit()
+        req_id = cancel_req.id
+
+    admin_client = cancel_app.test_client()
+    _login_session(admin_client, admin_id, "Admin")
+
+    # Sebelum approval: hanya ORD-REV-EXCL dihitung, ORD-LEGACY-CANC sudah tersaring
+    dash_before = admin_client.get("/admin/dashboard")
+    assert dash_before.status_code == 200
+    assert "2.035.000" in dash_before.get_data(as_text=True)
+
+    rep_before = admin_client.get("/admin/reports")
+    assert rep_before.status_code == 200
+    rep_before_html = rep_before.get_data(as_text=True)
+    assert "ORD-REV-EXCL" in rep_before_html
+    assert "ORD-LEGACY-CANC" not in rep_before_html
+
+    # Approve pembatalan -> Payment harus ikut menjadi Dibatalkan
+    approve_resp = admin_client.post(
+        "/admin/cancellations/action",
+        data={
+            "cancellation_id": str(req_id),
+            "action": "approve",
+            "reason": "Disetujui untuk audit",
+        },
+        follow_redirects=False,
+    )
+    assert approve_resp.status_code == 302
+
+    with cancel_app.app_context():
+        order = db.session.get(Order, "ORD-REV-EXCL")
+        payment = Payment.query.filter_by(order_id="ORD-REV-EXCL").first()
+        assert order.status == "Dibatalkan"
+        assert payment.status == "Dibatalkan"
+
+    dash_after = admin_client.get("/admin/dashboard")
+    assert dash_after.status_code == 200
+    assert "2.035.000" not in dash_after.get_data(as_text=True)
+
+    rep_after = admin_client.get("/admin/reports")
+    assert rep_after.status_code == 200
+    assert "ORD-REV-EXCL" not in rep_after.get_data(as_text=True)
+
+    pdf_resp = admin_client.get("/admin/reports/export/pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.data.startswith(b"%PDF")
+
+    xlsx_resp = admin_client.get("/admin/reports/export/excel")
+    assert xlsx_resp.status_code == 200
+
+    # Pelanggan dengan pesanan dibatalkan tidak boleh dapat menulis ulasan
+    cust_client = cancel_app.test_client()
+    _login_session(cust_client, cust_a_id, "Pelanggan")
+    detail_resp = cust_client.get(f"/detail/{product_id}")
+    assert detail_resp.status_code == 200
+    assert "ORD-REV-EXCL" not in detail_resp.get_data(as_text=True)
+
+    review_resp = cust_client.post(
+        f"/detail/{product_id}/review/{order_item_id}",
+        data={"rating": "5", "comment": "Tidak boleh lolos"},
+        follow_redirects=False,
+    )
+    assert review_resp.status_code == 302
+    with cancel_app.app_context():
+        assert ProductReview.query.count() == 0
+
+
+def test_upload_payment_proof_blocked_when_cancellation_pending_or_payment_cancelled(cancel_app):
+    from io import BytesIO
+
+    cust_a_id = _get_user_id(cancel_app, "cust.a@example.com")
+    _seed_order(
+        cancel_app,
+        user_id=cust_a_id,
+        order_id="ORD-PEND-CANCEL",
+        order_status="Menunggu Pembayaran",
+        payment_status="Menunggu Pembayaran",
+        minutes_ago=25,
+    )
+    _seed_order(
+        cancel_app,
+        user_id=cust_a_id,
+        order_id="ORD-PAY-CANC",
+        order_status="Menunggu Pembayaran",
+        payment_status="Dibatalkan",
+        minutes_ago=25,
+    )
+    with cancel_app.app_context():
+        db.session.add(
+            OrderCancellationRequest(
+                order_id="ORD-PEND-CANCEL",
+                user_id=cust_a_id,
+                reason_category="Berubah pikiran",
+                previous_order_status="Menunggu Pembayaran",
+                status="Menunggu Persetujuan",
+            )
+        )
+        db.session.commit()
+
+    cust_client = cancel_app.test_client()
+    _login_session(cust_client, cust_a_id, "Pelanggan")
+
+    resp_pending = cust_client.post(
+        "/orders/ORD-PEND-CANCEL/payment-proof",
+        data={"payment_proof": (BytesIO(b"fake"), "proof.png")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert resp_pending.status_code == 200
+    assert "permintaan pembatalan yang menunggu persetujuan admin" in resp_pending.get_data(as_text=True).lower()
+
+    resp_pay_canc = cust_client.post(
+        "/orders/ORD-PAY-CANC/payment-proof",
+        data={"payment_proof": (BytesIO(b"fake"), "proof.png")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert resp_pay_canc.status_code == 200
+    assert "tidak dapat diganti pada status saat ini" in resp_pay_canc.get_data(as_text=True).lower()
+
+    with cancel_app.app_context():
+        p_pend = Payment.query.filter_by(order_id="ORD-PEND-CANCEL").first()
+        p_canc = Payment.query.filter_by(order_id="ORD-PAY-CANC").first()
+        assert PaymentProof.query.filter_by(payment_id=p_pend.id).count() == 0
+        assert PaymentProof.query.filter_by(payment_id=p_canc.id).count() == 0
+        assert p_pend.status == "Menunggu Pembayaran"
+        assert p_canc.status == "Dibatalkan"

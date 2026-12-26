@@ -1,0 +1,17 @@
+# Bukti Kesehatan Wazuh Agents — KM-2
+# Timestamp (ISO 8601 WIB): 2026-12-25T21:42:11+0700
+# Host: soc-siem (10.10.40.2)
+# Command: sudo /var/ossec/bin/agent_control -l
+
+Wazuh agent_control. List of available agents:
+   ID: 000, Name: soc-siem (server), IP: 127.0.0.1, Active/Local
+   ID: 004, Name: database-server, IP: any, Active
+   ID: 003, Name: win-server, IP: any, Active
+   ID: 005, Name: web-server, IP: any, Active
+   ID: 006, Name: management-server, IP: any, Active
+   ID: 007, Name: win-client, IP: any, Active
+   ID: 008, Name: ubuntu-client, IP: any, Disconnected
+   ID: 009, Name: database-backup, IP: any, Active
+   ID: 010, Name: honeypot-sensor, IP: any, Active
+
+List of agentless devices:

@@ -45,12 +45,26 @@ def build_order_notification(
         }
 
     if order.status == "Dikirim":
+        if order.courier_name:
+            if order.tracking_number:
+                message = (
+                    f"Pesanan Anda telah dikirim melalui {order.courier_name} "
+                    f"(Resi: {order.tracking_number}, simulasi pengiriman manual)."
+                )
+            else:
+                message = (
+                    f"Pesanan Anda telah dikirim melalui {order.courier_name} "
+                    "(simulasi pengiriman manual)."
+                )
+        else:
+            message = "Pesanan Anda telah dikirim ke alamat tujuan."
+
         return {
             "order_id": order_id,
             "event_type": "order_shipped",
             "category": "info",
             "title": f"Pesanan {order_id} sedang dikirim",
-            "message": "Pesanan Anda telah dikirim ke alamat tujuan.",
+            "message": message,
             "timestamp": timestamp,
         }
 

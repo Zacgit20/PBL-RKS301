@@ -1,0 +1,240 @@
+{
+  "total_hits": {
+    "value": 66,
+    "relation": "eq"
+  },
+  "aggregations": {
+    "by_mitre_tactic": {
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0,
+      "buckets": [
+        { "key": "Credential Access", "doc_count": 42 },
+        { "key": "Execution", "doc_count": 8 },
+        { "key": "Discovery", "doc_count": 4 },
+        { "key": "Initial Access", "doc_count": 4 },
+        { "key": "Defense Evasion", "doc_count": 1 },
+        { "key": "Persistence", "doc_count": 1 },
+        { "key": "Privilege Escalation", "doc_count": 1 }
+      ]
+    },
+    "by_mitre_id": {
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0,
+      "buckets": [
+        { "key": "T1110", "doc_count": 40 },
+        { "key": "T1059.004", "doc_count": 5 },
+        { "key": "T1046", "doc_count": 4 },
+        { "key": "T1059.007", "doc_count": 3 },
+        { "key": "T1190", "doc_count": 3 },
+        { "key": "T1110.001", "doc_count": 2 },
+        { "key": "T1078", "doc_count": 1 }
+      ]
+    },
+    "by_rule": {
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0,
+      "buckets": [
+        { "key": "87702", "doc_count": 40 },
+        { "key": "31302", "doc_count": 8 },
+        { "key": "100113", "doc_count": 5 },
+        { "key": "100101", "doc_count": 2 },
+        { "key": "100106", "doc_count": 2 },
+        { "key": "100111", "doc_count": 2 },
+        { "key": "100133", "doc_count": 2 },
+        { "key": "86601", "doc_count": 2 },
+        { "key": "100112", "doc_count": 1 },
+        { "key": "31103", "doc_count": 1 },
+        { "key": "31105", "doc_count": 1 }
+      ]
+    },
+    "by_target_agent": {
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0,
+      "buckets": [
+        { "key": "soc-siem", "doc_count": 46 },
+        { "key": "web-server", "doc_count": 12 },
+        { "key": "honeypot-sensor", "doc_count": 8 }
+      ]
+    }
+  },
+  "sample_timeline": [
+    {
+      "timestamp": "2026-12-22T23:57:44.325+0700",
+      "agent": "web-server",
+      "rule_id": "31103",
+      "level": 7,
+      "desc": "SQL injection attempt.",
+      "mitre": {
+        "technique": ["Exploit Public-Facing Application"],
+        "id": ["T1190"],
+        "tactic": ["Initial Access"]
+      },
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:57:44.328+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:57:44.329+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:57:44.332+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:57:44.334+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:57:44.375+0700",
+      "agent": "web-server",
+      "rule_id": "100101",
+      "level": 10,
+      "desc": "ITCorner SOC: SQL Injection or XSS Detected by ModSecurity WAF on Search / Review Endpoint",
+      "mitre": {
+        "technique": ["Exploit Public-Facing Application", "JavaScript"],
+        "id": ["T1190", "T1059.007"],
+        "tactic": ["Initial Access", "Execution"]
+      },
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.358+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.360+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.361+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.379+0700",
+      "agent": "web-server",
+      "rule_id": "31302",
+      "level": 3,
+      "desc": "Nginx warning message.",
+      "mitre": {},
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.379+0700",
+      "agent": "web-server",
+      "rule_id": "100101",
+      "level": 10,
+      "desc": "ITCorner SOC: SQL Injection or XSS Detected by ModSecurity WAF on Search / Review Endpoint",
+      "mitre": {
+        "technique": ["Exploit Public-Facing Application", "JavaScript"],
+        "id": ["T1190", "T1059.007"],
+        "tactic": ["Initial Access", "Execution"]
+      },
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-22T23:58:18.380+0700",
+      "agent": "web-server",
+      "rule_id": "31105",
+      "level": 6,
+      "desc": "XSS (Cross Site Scripting) attempt.",
+      "mitre": {
+        "technique": ["JavaScript"],
+        "id": ["T1059.007"],
+        "tactic": ["Execution"]
+      },
+      "dest_ip": null,
+      "dest_port": null
+    },
+    {
+      "timestamp": "2026-12-23T19:44:03.884+0700",
+      "agent": "soc-siem",
+      "rule_id": "87702",
+      "level": 10,
+      "desc": "Multiple pfSense firewall blocks events from same source.",
+      "mitre": {
+        "technique": ["Brute Force"],
+        "id": ["T1110"],
+        "tactic": ["Credential Access"]
+      },
+      "dest_ip": "8.8.8.8",
+      "dest_port": "53"
+    },
+    {
+      "timestamp": "2026-12-23T19:48:39.468+0700",
+      "agent": "soc-siem",
+      "rule_id": "87702",
+      "level": 10,
+      "desc": "Multiple pfSense firewall blocks events from same source.",
+      "mitre": {
+        "technique": ["Brute Force"],
+        "id": ["T1110"],
+        "tactic": ["Credential Access"]
+      },
+      "dest_ip": "8.8.8.8",
+      "dest_port": "53"
+    },
+    {
+      "timestamp": "2026-12-23T19:53:14.557+0700",
+      "agent": "soc-siem",
+      "rule_id": "87702",
+      "level": 10,
+      "desc": "Multiple pfSense firewall blocks events from same source.",
+      "mitre": {
+        "technique": ["Brute Force"],
+        "id": ["T1110"],
+        "tactic": ["Credential Access"]
+      },
+      "dest_ip": "8.8.8.8",
+      "dest_port": "53"
+    }
+  ]
+}

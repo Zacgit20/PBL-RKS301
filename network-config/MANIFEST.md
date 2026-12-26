@@ -13,11 +13,12 @@ Versi 1.1 (Revisi 4) - Desember 2026. Semua path relatif terhadap root paket net
 | docs/network/suricata-dan-integrasi-soc.md | c21c5053e29f5605293f6a571e70dcb684c50f12b4d48a70c941370df1cfd4c2 |
 | docs/network/tabel-ip-vlsm.md | 1b68cfaed5e91873e0602c2b91f2643bff04c37455403b8d179ed7a3ea0c6649 |
 | docs/network/topologi-rpp.md | f30d23136115521b7785ec64636badcf09dda50b0afd9a842bedac03ed35203e |
-| docs/network/topologi-soc-1.png | 39e9d9e50bbbfc2156a47382ad7a236511aba154f041092e325bc05cc7993e1d |
-| evidence/network/hasil-uji.md | 9da5aa116d96f7e7734b2270a2b1b58c9d2de9b18c4f0f2ee9b8c7eafe951b76 |
+| docs/network/topologi-soc-1.png | aa4ad4c924b4076673da5931d3b7958317b1f59fd53a636245fc2deccb756162 |
+| evidence/network/fw_internal_ips_divert_alerts_blocked.png | eced98701c99dcf90f778754d98af1024b179c44b09d6f9399cf152cdc17a937 |
+| evidence/network/hasil-uji.md | deef64a16bd077bb7b2110ee5415c64b9ee6443f76b187ee341a2deae622ce6b |
 | evidence/network/README.md | 97b1650b6ab2a56002115f11d632428b08941ad4ac4d760d49a8c03f166bfe6f |
 | evidence/network/uji-host-iptables-vlan30.md | cb94b68baee9b643b9aeb1e77c927b45167b5b2841228bafd69f15449ebf2fa8 |
-| evidence/network/uji-kapasitas-32gb.md | 4e100a7365739181d8ec4946e3a8ea156e75012922ef1721f98b619da77f1506 |
+| evidence/network/uji-kapasitas-32gb.md | 41c6a5d8a028d06f659f57859ab1c680d1700c96d803afe2bc2c8cb4567b3c64 |
 | evidence/network/validasi-paket.md | 9713aa598481beb3c1fad5c76adb860e48eb74d10a50df4877c7a571e80ec605 |
 | README.md | ebbacad82cad9474012b6df49b12904d75fe625cff83947e13b16b43e2ab640f |
 | scripts/build_suricata_fixtures.py | 390721081ba4ac95d773b35dd296b9821b2590145fc827e1fe1ca463ffda61a2 |

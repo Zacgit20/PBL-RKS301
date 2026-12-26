@@ -72,7 +72,7 @@ PBL-RKS301/
 ├── itcorner-id/                       # MURNI aplikasi web Flask (app/, migrations/, scripts/create_admin.py, tests/unit/)
 ├── database/                          # DBA: erd/, init.sql, init_app_legacy.sql, hardening/pg_hba.conf, backup/backup_restic.sh
 ├── infra/                             # DevSecOps: bunkerweb/ (1.6.20 Native), honeypot/, scripts/ (deploy, healthcheck, test_waf)
-├── soc/                               # SOC: wazuh/ (18 rule + Telegram + TheHive), soc-ir/ (TheHive/Cortex/MISP + Playbooks), docs/, evidence/
+├── soc/                               # SOC: wazuh/ (decoder + 26 rule + Telegram + TheHive), soc-ir/, km/ (KM-1..KM-8), docs/, evidence/
 ├── network-config/                    # Network: OPNsense, VLSM 13 VM, Firewall E01–HP04, Suricata 6 SID, fixtures, evidence, MANIFEST.md
 ├── docs/                              # Dokumen resmi: rpp/, laporan/, manual-book/, presentasi/
 ├── .gitignore

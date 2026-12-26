@@ -1,0 +1,75 @@
+{% from "partials/_avatar.html" import render_avatar %}
+<aside class="w-full md:w-64 bg-slate-900 text-white p-6 flex flex-col justify-between flex-shrink-0 md:h-screen md:sticky md:top-0">
+    <div class="md:overflow-y-auto md:pr-1">
+        <div class="flex items-center justify-between gap-2 mb-4 md:mb-6">
+            <a href="{{ url_for('main.home') }}" class="font-bold text-xl tracking-tight text-white hover:text-blue-400 transition">ITCorner.id</a>
+            <button type="button"
+                    onclick="document.getElementById('admin-sidebar-body').classList.toggle('hidden')"
+                    class="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs font-semibold hover:bg-slate-700 transition"
+                    aria-label="Toggle menu admin">
+                <span>Menu</span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                </svg>
+            </button>
+        </div>
+
+        <div id="admin-sidebar-body" class="hidden md:block">
+            <div class="flex items-center justify-between gap-2 mb-6">
+                <div class="inline-block bg-blue-600 text-xs font-bold px-2.5 py-1 rounded uppercase tracking-wider">
+                    RUANG ADMIN
+                </div>
+                <a href="{{ url_for('customer.profile') }}" title="Profil Admin" class="hover:opacity-90 transition">
+                    {{ render_avatar(session.get('user_name', 'Admin'), current_user_profile_photo, 'w-7 h-7 text-xs') }}
+                </a>
+            </div>
+
+            <nav class="space-y-4 text-sm font-medium">
+                <a href="{{ url_for('admin.admin_dashboard') }}"
+                   class="block {% if active_page == 'dashboard' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'dashboard' %}● {% endif %}Ringkasan
+                </a>
+                <a href="{{ url_for('admin.admin_products') }}"
+                   class="block {% if active_page == 'products' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'products' %}● {% endif %}Produk
+                </a>
+                <a href="{{ url_for('admin.admin_users') }}"
+                   class="block {% if active_page == 'users' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'users' %}● {% endif %}Akun
+                </a>
+                <a href="{{ url_for('admin.admin_payments') }}"
+                   class="block {% if active_page == 'payments' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'payments' %}● {% endif %}Approval pembayaran
+                </a>
+                <a href="{{ url_for('admin.admin_orders') }}"
+                   class="block {% if active_page == 'orders' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'orders' %}● {% endif %}Pesanan
+                </a>
+                <a href="{{ url_for('admin.admin_cancellations') }}"
+                   class="block {% if active_page == 'cancellations' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'cancellations' %}● {% endif %}Pembatalan
+                </a>
+                <a href="{{ url_for('admin.admin_reports') }}"
+                   class="block {% if active_page == 'reports' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'reports' %}● {% endif %}Laporan
+                </a>
+                <a href="{{ url_for('admin.admin_activation_requests') }}"
+                   class="block {% if active_page == 'activation_requests' %}text-blue-400 font-semibold{% else %}text-slate-400 hover:text-white transition{% endif %}">
+                    {% if active_page == 'activation_requests' %}● {% endif %}Aktivasi Akun
+                </a>
+            </nav>
+
+            <div class="md:hidden text-xs text-slate-500 space-y-1 pt-5 mt-5 border-t border-slate-800">
+                <p class="font-bold text-slate-400 uppercase tracking-wider leading-tight">RUANG KERJA TOKO</p>
+                <p class="leading-tight">ITCorner.id • Jakarta</p>
+                <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium leading-tight">← Lihat Toko (Pelanggan)</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="hidden md:block text-xs text-slate-500 space-y-1 pt-6 border-t border-slate-800 flex-shrink-0">
+        <p class="font-bold text-slate-400 uppercase tracking-wider leading-tight">RUANG KERJA TOKO</p>
+        <p class="leading-tight">ITCorner.id • Jakarta</p>
+        <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium leading-tight">← Lihat Toko (Pelanggan)</a>
+    </div>
+</aside>
