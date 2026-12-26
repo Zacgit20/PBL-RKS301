@@ -221,3 +221,39 @@
   </rule>
 
 </group>
+
+<group name="itcorner,soc,firewall,iptables,">
+
+  <!-- 100134: Host-Based iptables DROP on db-server (10.10.30.2 - VLAN 30) -->
+  <rule id="100134" level="7">
+    <if_sid>4100</if_sid>
+    <match>IPTABLES-DB-DROP: IN=|IPTABLES6-DB-DROP: IN=</match>
+    <description>ITCorner Host Firewall: Unauthorized inbound packet dropped by iptables on db-server (10.10.30.2 - VLAN 30)</description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1021</id>
+    </mitre>
+  </rule>
+
+  <!-- 100135: Host-Based iptables DROP on db-backup (10.10.30.3 - VLAN 30) -->
+  <rule id="100135" level="7">
+    <if_sid>4100</if_sid>
+    <match>IPTABLES-BKP-DROP: IN=|IPTABLES6-BKP-DROP: IN=</match>
+    <description>ITCorner Host Firewall: Unauthorized inbound packet dropped by iptables on db-backup (10.10.30.3 - VLAN 30)</description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1021</id>
+    </mitre>
+  </rule>
+
+  <!-- 100136: Critical Escalation for Repeated East-West Lateral Movement / Probing (VLAN 30) -->
+  <rule id="100136" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100134</if_matched_sid>
+    <description>ITCorner SOC (CRITICAL): Repeated east-west lateral movement or port probing toward db-server (10.10.30.2) blocked by host iptables</description>
+    <mitre>
+      <id>T1021</id>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+</group>
