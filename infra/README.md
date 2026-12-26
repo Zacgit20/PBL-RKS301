@@ -1,7 +1,8 @@
 # Infrastruktur, BunkerWeb WAF, Honeypot & Otomasi Deploy (`infra/`)
 
 Direktori ini memuat seluruh artefak infrastruktur non-aplikasi untuk **PBL-RKS301 — Well-Architected SOC 1** (acuan **RPP Rev.4**, 13 VM).  
-Kode aplikasi web Flask dipisahkan secara murni di [`../itcorner-id/`](../itcorner-id/).
+Kode aplikasi web Flask dipisahkan secara murni di [`../itcorner-id/`](../itcorner-id/).  
+Untuk justifikasi pemilihan alat IaC (Terraform vs Ansible vs Docker Compose + GitOps Bash) dan ringkasan penerapan *secure-by-design* (`CLO-5` & `CLO-6`), lihat [`IAC-AND-SECURE-BY-DESIGN.md`](./IAC-AND-SECURE-BY-DESIGN.md).
 
 ---
 
@@ -9,6 +10,7 @@ Kode aplikasi web Flask dipisahkan secara murni di [`../itcorner-id/`](../itcorn
 
 ```text
 infra/
+├── IAC-AND-SECURE-BY-DESIGN.md                            # Justifikasi IaC (Terraform vs Ansible vs Compose) & Secure-by-Design (CLO-5)
 ├── bunkerweb/                                             # BunkerWeb 1.6.20 Linux Native (terverifikasi lab, 10.10.10.2)
 │   ├── MIGRATION_RUNBOOK.md                               # Runbook migrasi Nginx+ModSecurity -> BunkerWeb Linux Native
 │   ├── wazuh-ossec-snippet.xml                            # Snippet ossec.conf untuk Wazuh Agent di web-server
