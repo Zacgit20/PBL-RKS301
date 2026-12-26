@@ -250,6 +250,46 @@ class TestConfigAndUtils(unittest.TestCase):
         self.assertNotIn(fake_secret, redacted)
         self.assertIn("***REDACTED***", redacted)
 
+    def test_parse_proc_stat_and_calc_cpu_percent(self):
+        s1 = bot._parse_proc_stat_line("cpu  100 0 50 850 0 0 0 0 0 0")
+        s2 = bot._parse_proc_stat_line("cpu  130 0 70 900 0 0 0 0 0 0")
+        self.assertIsNotNone(s1)
+        self.assertIsNotNone(s2)
+        # total delta = 100, idle delta = 50 -> 50.0%
+        self.assertAlmostEqual(bot._calc_cpu_percent(s1, s2), 50.0, places=2)
+        # zero delta edge case
+        self.assertIsNone(bot._calc_cpu_percent(s1, s1))
+        self.assertIsNone(bot._parse_proc_stat_line("cpu0 1 2 3 4"))
+
+    def test_parse_meminfo_text_with_and_without_available(self):
+        sample_avail = (
+            "MemTotal:        8192000 kB\n"
+            "MemFree:         1024000 kB\n"
+            "MemAvailable:    4096000 kB\n"
+        )
+        ram = bot._parse_meminfo_text(sample_avail)
+        self.assertIsNotNone(ram)
+        self.assertAlmostEqual(ram["percent"], 50.0, places=1)
+        self.assertAlmostEqual(ram["total_gib"], 8192000 / (1024.0 * 1024.0), places=2)
+
+        sample_fallback = (
+            "MemTotal:        4000000 kB\n"
+            "MemFree:         1000000 kB\n"
+            "Buffers:          500000 kB\n"
+            "Cached:          1500000 kB\n"
+        )
+        ram_fb = bot._parse_meminfo_text(sample_fallback)
+        self.assertIsNotNone(ram_fb)
+        self.assertAlmostEqual(ram_fb["percent"], 25.0, places=1)
+        self.assertIsNone(bot._parse_meminfo_text("Invalid: 0 kB\n"))
+
+    def test_get_disk_usage_valid(self):
+        disk = bot.get_disk_usage(os.getcwd())
+        self.assertIsNotNone(disk)
+        self.assertGreater(disk["total_gib"], 0.0)
+        self.assertGreaterEqual(disk["percent"], 0.0)
+        self.assertLessEqual(disk["percent"], 100.0)
+
 
 class TestSOCBotHandler(unittest.TestCase):
     def setUp(self):
@@ -269,7 +309,12 @@ class TestSOCBotHandler(unittest.TestCase):
                 "wazuh-indexer": "active",
                 "wazuh-dashboard": "active",
             },
-            load_getter=lambda: "0.42 / 0.38 / 0.35",
+            resource_getter=lambda: {
+                "cpu_pct": 12.5,
+                "load": "0.42 / 0.38 / 0.35",
+                "ram": {"used_gib": 4.2, "total_gib": 7.8, "percent": 53.8},
+                "disk": {"used_gib": 48.0, "total_gib": 60.0, "percent": 80.0},
+            },
             clock=self.clock,
         )
 
@@ -302,6 +347,9 @@ class TestSOCBotHandler(unittest.TestCase):
         self.assertTrue(self.handler.handle_update(make_update("/status")))
         _, text, _ = self.tg.sent[0]
         self.assertIn("wazuh-manager", text)
+        self.assertIn("🟢 CPU: <code>12.5%</code> (Load: <code>0.42 / 0.38 / 0.35</code>)", text)
+        self.assertIn("🟢 RAM: <code>4.2 / 7.8 GiB (53.8%)</code>", text)
+        self.assertIn("🟡 Disk (/): <code>48.0 / 60.0 GiB (80.0%)</code>", text)
         self.assertIn("GREEN", text)
         self.assertIn("1250", text)
         self.assertIn("8/9", text)
@@ -377,11 +425,17 @@ class TestSOCBotHandler(unittest.TestCase):
                 "wazuh-indexer": "active",
                 "wazuh-dashboard": "active",
             },
-            load_getter=lambda: "0.02 / 0.02 / 0.00",
+            resource_getter=lambda: {
+                "cpu_pct": 92.3,
+                "load": "0.02 / 0.02 / 0.00",
+                "ram": {"used_gib": 3.9, "total_gib": 7.8, "percent": 50.0},
+                "disk": {"used_gib": 20.0, "total_gib": 60.0, "percent": 33.3},
+            },
             clock=self.clock,
         )
         self.assertTrue(handler.handle_update(make_update("/status")))
         _, text, _ = self.tg.sent[-1]
+        self.assertIn("🔴 CPU: <code>92.3%</code>", text)
         self.assertIn("RBAC read-only", text)
         self.assertNotIn("security_exception", text)
         self.assertIn("1250", text)

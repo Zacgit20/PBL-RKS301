@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import signal
 import socket
 import ssl
@@ -725,12 +726,127 @@ def check_local_services(
     return statuses
 
 
+def _usage_icon(pct: float) -> str:
+    if pct >= 90.0:
+        return "🔴"
+    if pct >= 75.0:
+        return "🟡"
+    return "🟢"
+
+
+def _parse_proc_stat_line(line: str) -> tuple[int, int] | None:
+    """Parse baris pertama 'cpu ...' dari /proc/stat menjadi (idle_ticks, total_ticks)."""
+    parts = (line or "").strip().split()
+    if len(parts) < 5 or parts[0] != "cpu":
+        return None
+    try:
+        values = [int(v) for v in parts[1:]]
+    except ValueError:
+        return None
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    total = sum(values)
+    return idle, total
+
+
+def _calc_cpu_percent(sample1: tuple[int, int], sample2: tuple[int, int]) -> float | None:
+    idle1, total1 = sample1
+    idle2, total2 = sample2
+    total_delta = total2 - total1
+    idle_delta = idle2 - idle1
+    if total_delta <= 0:
+        return None
+    busy = max(0, total_delta - max(0, idle_delta))
+    return min(100.0, (busy / total_delta) * 100.0)
+
+
+def _parse_meminfo_text(text: str) -> dict[str, float] | None:
+    """Parse /proc/meminfo menjadi ringkasan used_gib, total_gib, dan percent."""
+    fields: dict[str, int] = {}
+    for line in (text or "").splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        tokens = rest.strip().split()
+        if not tokens:
+            continue
+        try:
+            fields[key.strip()] = int(tokens[0])  # dalam KiB
+        except ValueError:
+            continue
+    total_kib = fields.get("MemTotal", 0)
+    if total_kib <= 0:
+        return None
+    if "MemAvailable" in fields:
+        avail_kib = fields["MemAvailable"]
+    else:
+        avail_kib = (
+            fields.get("MemFree", 0)
+            + fields.get("Buffers", 0)
+            + fields.get("Cached", 0)
+        )
+    used_kib = max(0, total_kib - max(0, avail_kib))
+    gib = 1024.0 * 1024.0
+    return {
+        "used_gib": used_kib / gib,
+        "total_gib": total_kib / gib,
+        "percent": min(100.0, (used_kib / total_kib) * 100.0),
+    }
+
+
+def get_cpu_usage_percent(sample_interval: float = 0.2) -> float | None:
+    try:
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            s1 = _parse_proc_stat_line(f.readline())
+        if s1 is None:
+            return None
+        time.sleep(max(0.05, sample_interval))
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            s2 = _parse_proc_stat_line(f.readline())
+        if s2 is None:
+            return None
+        return _calc_cpu_percent(s1, s2)
+    except OSError:
+        return None
+
+
+def get_memory_usage() -> dict[str, float] | None:
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            return _parse_meminfo_text(f.read())
+    except OSError:
+        return None
+
+
+def get_disk_usage(path: str = "/") -> dict[str, float] | None:
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return None
+    if usage.total <= 0:
+        return None
+    gib = float(1024 ** 3)
+    return {
+        "used_gib": usage.used / gib,
+        "total_gib": usage.total / gib,
+        "percent": min(100.0, (usage.used / usage.total) * 100.0),
+    }
+
+
 def get_system_load_summary() -> str:
     try:
         load1, load5, load15 = os.getloadavg()
         return f"{load1:.2f} / {load5:.2f} / {load15:.2f}"
     except (AttributeError, OSError):
         return "N/A"
+
+
+def get_system_resources() -> dict[str, Any]:
+    return {
+        "cpu_pct": get_cpu_usage_percent(),
+        "load": get_system_load_summary(),
+        "ram": get_memory_usage(),
+        "disk": get_disk_usage("/"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -746,7 +862,8 @@ class SOCBotHandler:
         wazuh_api: WazuhApiClient,
         thehive: TheHiveClient,
         service_checker=check_local_services,
-        load_getter=get_system_load_summary,
+        resource_getter=get_system_resources,
+        load_getter=None,
         clock=time.monotonic,
     ) -> None:
         self.config = config
@@ -755,6 +872,7 @@ class SOCBotHandler:
         self.wazuh_api = wazuh_api
         self.thehive = thehive
         self._service_checker = service_checker
+        self._resource_getter = resource_getter
         self._load_getter = load_getter
         self._clock = clock
         self._last_cmd_ts: dict[str, float] = {}
@@ -851,7 +969,36 @@ class SOCBotHandler:
         for svc, state in services.items():
             icon = "🟢" if state == "active" else ("🔴" if state in ("failed", "inactive", "dead") else "⚪")
             lines.append(f"• {icon} <code>{html.escape(svc)}</code>: <code>{html.escape(state)}</code>")
-        lines.append(f"• Load Avg (1/5/15m): <code>{html.escape(self._load_getter())}</code>")
+        resources = self._resource_getter() if self._resource_getter else {}
+        load_str = str(resources.get("load") or (self._load_getter() if self._load_getter else "N/A"))
+        cpu_pct = resources.get("cpu_pct")
+        if isinstance(cpu_pct, (int, float)):
+            lines.append(
+                f"• {_usage_icon(float(cpu_pct))} CPU: <code>{float(cpu_pct):.1f}%</code> "
+                f"(Load: <code>{html.escape(load_str)}</code>)"
+            )
+        else:
+            lines.append(f"• ⚪ CPU: <code>N/A</code> (Load: <code>{html.escape(load_str)}</code>)")
+
+        ram = resources.get("ram")
+        if isinstance(ram, dict):
+            ram_pct = float(ram["percent"])
+            lines.append(
+                f"• {_usage_icon(ram_pct)} RAM: <code>{float(ram['used_gib']):.1f} / "
+                f"{float(ram['total_gib']):.1f} GiB ({ram_pct:.1f}%)</code>"
+            )
+        else:
+            lines.append("• ⚪ RAM: <code>N/A</code>")
+
+        disk = resources.get("disk")
+        if isinstance(disk, dict):
+            disk_pct = float(disk["percent"])
+            lines.append(
+                f"• {_usage_icon(disk_pct)} Disk (/): <code>{float(disk['used_gib']):.1f} / "
+                f"{float(disk['total_gib']):.1f} GiB ({disk_pct:.1f}%)</code>"
+            )
+        else:
+            lines.append("• ⚪ Disk (/): <code>N/A</code>")
 
         lines.append("")
         lines.append("<b>Wazuh Indexer &amp; Alert 24 Jam:</b>")

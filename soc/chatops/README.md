@@ -22,7 +22,7 @@ Menu perintah otomatis didaftarkan ke Telegram via `setMyCommands` saat service 
 | Perintah | Argumen Opsional | Deskripsi |
 | :--- | :--- | :--- |
 | `/help` | — | Tampilkan daftar perintah & informasi mode read-only |
-| `/status` | — | Status `systemd` (`wazuh-manager`, `wazuh-indexer`, `wazuh-dashboard`), load avg, cluster health Indexer, ringkasan alert 24 jam, ringkasan Wazuh agents, dan status TheHive 5 |
+| `/status` | — | Status layanan lokal loopback (`wazuh-manager:55000`, `wazuh-indexer:9200`, `wazuh-dashboard:443`), CPU/Load Avg, RAM, Disk (`/`), cluster health Indexer (fallback ramah untuk RBAC read-only), ringkasan alert 24 jam, ringkasan Wazuh agents, dan status TheHive 5 |
 | `/agents` | — | Jumlah `Active` / `Disconnected` / `Pending` / `Never connected` beserta daftar agent, OS, dan `lastKeepAlive` WIB |
 | `/alerts` | `[jumlah] [min_level]` | Alert terbaru dari `wazuh-alerts-*` (default `5 10`, maks `15`), menampilkan Rule ID, Level, sensor, IP sumber (termasuk Suricata & FIM), dan deskripsi |
 | `/topip` | `[jam]` | Top 10 IP sumber/penyerang dalam `jam` terakhir (default `24`, maks `168`, `rule.level >= TOPIP_MIN_LEVEL`), mencakup `data.srcip`, `data.src_ip`, dan `data.client_ip` |
