@@ -1,6 +1,6 @@
 # Manifest Paket Network Config — Well-Architected SOC 1
 
-Versi 1.1 (Revisi 4) - Desember 2026. Semua path relatif terhadap root paket network-config/. SHA-256 memeriksa integritas paket.
+Versi 1.3 (Revisi 4 - 28/28 Evidence Live & IPS Divert Terverifikasi) - 26 Desember 2026. Semua path relatif terhadap root paket network-config/. SHA-256 memeriksa integritas paket.
 
 | Berkas | SHA-256 |
 | --- | --- |
@@ -14,9 +14,10 @@ Versi 1.1 (Revisi 4) - Desember 2026. Semua path relatif terhadap root paket net
 | docs/network/tabel-ip-vlsm.md | 5d863c24bd2bd72be96922513790a4c33b5869e49b967c7ba60612de20a6d9bc |
 | docs/network/topologi-rpp.md | f49b3bce7c0f47d2167e9909d4b89ad9d200c8bff85c1c201b7b4c5d48acf498 |
 | docs/network/topologi-soc-1.png | aa4ad4c924b4076673da5931d3b7958317b1f59fd53a636245fc2deccb756162 |
-| evidence/network/hasil-uji.md | 9da5aa116d96f7e7734b2270a2b1b58c9d2de9b18c4f0f2ee9b8c7eafe951b76 |
+| evidence/network/fw_internal_ips_divert_alerts_blocked.png | eced98701c99dcf90f778754d98af1024b179c44b09d6f9399cf152cdc17a937 |
+| evidence/network/hasil-uji.md | deef64a16bd077bb7b2110ee5415c64b9ee6443f76b187ee341a2deae622ce6b |
 | evidence/network/README.md | 97b1650b6ab2a56002115f11d632428b08941ad4ac4d760d49a8c03f166bfe6f |
-| evidence/network/uji-kapasitas-32gb.md | 4e100a7365739181d8ec4946e3a8ea156e75012922ef1721f98b619da77f1506 |
+| evidence/network/uji-kapasitas-32gb.md | 41c6a5d8a028d06f659f57859ab1c680d1700c96d803afe2bc2c8cb4567b3c64 |
 | evidence/network/validasi-paket.md | 9713aa598481beb3c1fad5c76adb860e48eb74d10a50df4877c7a571e80ec605 |
 | README.md | f101acb41ee94a227ae1ce4196237509d720a45ad1fcd5cb26b22c9bc380fb38 |
 | scripts/build_suricata_fixtures.py | 390721081ba4ac95d773b35dd296b9821b2590145fc827e1fe1ca463ffda61a2 |
