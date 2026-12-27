@@ -1,6 +1,33 @@
 // Guard global agar seluruh listener hanya terpasang sekali walau script.js dimuat berulang
-if (!window.__itcornerScriptInitialized) {
-window.__itcornerScriptInitialized = true;
+(function () {
+    if (window.__itcornerScriptInitialized) {
+        return;
+    }
+    window.__itcornerScriptInitialized = true;
+
+    function applyAvatarFallback(avatarImg) {
+        if (!avatarImg || !avatarImg.matches || !avatarImg.matches('img[data-avatar-img="true"]')) {
+            return;
+        }
+        avatarImg.classList.add('hidden');
+        if (avatarImg.nextElementSibling) {
+            avatarImg.nextElementSibling.classList.remove('hidden');
+        }
+    }
+
+    function checkBrokenAvatars() {
+        document.querySelectorAll('img[data-avatar-img="true"]').forEach(function (img) {
+            if (img.complete && img.naturalWidth === 0) {
+                applyAvatarFallback(img);
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', checkBrokenAvatars);
+    } else {
+        checkBrokenAvatars();
+    }
 
 // Script untuk Toggle Show/Hide Password
 document.addEventListener('DOMContentLoaded', function () {
@@ -308,12 +335,6 @@ window.addEventListener('pageshow', function () {
     });
 
     document.addEventListener('error', function (event) {
-        const avatarImg = event.target;
-        if (avatarImg && avatarImg.matches && avatarImg.matches('img[data-avatar-img="true"]')) {
-            avatarImg.classList.add('hidden');
-            if (avatarImg.nextElementSibling) {
-                avatarImg.nextElementSibling.classList.remove('hidden');
-            }
-        }
+        applyAvatarFallback(event.target);
     }, true);
-}
+})();
