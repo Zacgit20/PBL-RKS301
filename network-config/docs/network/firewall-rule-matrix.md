@@ -6,7 +6,7 @@
 
 ## Cara Membaca Matriks
 
-Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Default Deny* & *Least Privilege*. Trafik lintas satu VLAN yang sama (misalnya `mgmt-server` → `DC01` di VLAN 20, atau `db-server` → `db-backup` di VLAN 30) dibatasi menggunakan firewall host (Windows Firewall / UFW).
+Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Default Deny* & *Least Privilege*. Trafik lintas satu VLAN yang sama (misalnya `mgmt-server` → `DC01` di VLAN 20, atau `db-server` ↔ `db-backup` di VLAN 30) dibatasi menggunakan firewall host (Windows Firewall pada `DC01`, serta `iptables` + `iptables-persistent` pada `db-server` dan `db-backup`).
 
 | ID | Kontrol / Antarmuka Masuk | Sumber (Source) | Tujuan (Destination) | Protokol & Port | Aksi | Deskripsi & Kebutuhan Operasional |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Def
 | B01 | Internal / VLAN 60 | `kali` (`10.10.60.2`) | VLAN 20, 30, 40, 50 | Any / Any | BLOCK + LOG | Isolasi host penguji dari zona internal lain. |
 | B02 | Internal / VLAN 50 | Client LAN (`10.10.50.0/27`) | DB, Backup, SOC Zone | Any / Any | BLOCK + LOG | Client dilarang langsung mengakses DB/Backup/SOC. |
 | B03 | Edge / WAN | Internet Publik | Seluruh Segmen Internal & Mgmt | Any / Any | BLOCK + LOG | *Default Deny* koneksi inbound tak diizinkan. |
-| H01 | Host Firewall / VLAN 30 | `db-server` (`10.10.30.2`) | `db-backup` (`10.10.30.3`) | TCP / 8000 | PASS (Host) | Replikasi backup terenkripsi Restic REST Server (`--append-only`). |
+| H01 | Host Firewall (`iptables`) / VLAN 30 | `db-server` (`10.10.30.2`) | `db-backup` (`10.10.30.3`) | TCP / 8000 | PASS (Host) | Replikasi backup terenkripsi Restic REST Server (`--append-only`). Akses *east-west* lain intra-VLAN 30 (`5432`/`22`/ICMP antar-host) di-DROP & dicatat ke Wazuh (`Rule 100134–100136`). |
 | H02 | Intra-VLAN 40 (Local Host) | `soc-siem` (`10.10.40.2`) ↔ `soc-ir` (`10.10.40.3`) | `10.10.40.3:9000` & `10.10.40.2:1514-1515` | TCP / 9000, 1514, 1515 | PASS (Host) | Pengiriman alert API Wazuh (`custom-w2thive`) ke TheHive 5 (`9000`) dan telemetri Wazuh Agent dari host SOC-IR (`1514/1515`). |
 | **HP01** | Internal + Edge | `kali` (`10.10.60.2`) | `honeypot-server` (`10.10.10.3`) | TCP / 21, 22, 23, 80, 3306, 3389, 5432, 8080 | PASS (Jadwal) | Simulasi serangan & uji port umpan Cowrie/OpenCanary. |
 | **HP02** | Edge + Internal | `mgmt-server` (`10.10.20.2`), Tailnet (`100.64.0.0/10`) | `honeypot-server` (`10.10.10.3`) | TCP / 22222 | PASS | Akses administrasi SSH asli host Honeypot (port 22 milik Cowrie). |
@@ -51,6 +51,10 @@ Aturan dievaluasi pada antarmuka masuk (*ingress interface*) dengan prinsip *Def
    * Untuk mencegah *Path MTU Blackhole* antara container Docker (MTU 1500) di `10.10.40.3` dan tunnel Tailscale (MTU 1280), diterapkan TCP MSS Clamping `1240` melalui `soc/soc-ir/scripts/tailscale-mss-clamp.service`.
 3. **Isolasi Anti-Pivoting Honeypot (`HP01–HP04`):**
    * Host `honeypot-server` (`10.10.10.3`) menerapkan kebijakan UFW `default-deny outgoing` (kecuali `soc-siem` `10.10.40.2:1514,1515` serta DNS/NTP gateway).
+4. **Host-Based Firewall `iptables` + `iptables-persistent` pada VLAN 30 (Defense-in-Depth):**
+   * Karena trafik intra-VLAN 30 tidak melewati OPNsense `fw-internal`, `db-server` (`10.10.30.2`) dan `db-backup` (`10.10.30.3`) menerapkan `iptables` + `iptables-persistent` pada interface `vlan30` (`INPUT/FORWARD DROP`, `OUTPUT ACCEPT`, anti-bypass IPv6 pada `rules.v6`).
+   * Aturan *allow* eksklusif: `lo`, `ESTABLISHED,RELATED`, SSH `TCP/22` dari `10.10.20.2`, ICMP echo-request terbatas (`5/s`, burst `10`) dari `10.10.20.2` dan `10.10.30.1`, PostgreSQL `TCP/5432` dari `10.10.10.2` (`db-server`), serta Restic REST `TCP/8000` dari `10.10.30.2` (`db-backup`).
+   * Paket ilegal dicatat rate-limited (`IPTABLES-DB-DROP: ` / `IPTABLES-BKP-DROP: `) dan dikorelasikan real-time oleh Wazuh SIEM (`local_rules.xml` Rules `100134`–`100136`, MITRE `T1046` & `T1021`). Host berbasis Docker (`web-server`, `soc-ir`, `honeypot-server`) dikecualikan agar tidak berkonflik dengan chain `DOCKER`/`DOCKER-USER`. Bukti pengujian (`HOST-01` s.d. `HOST-07`, 7/7 PASS): `network-config/evidence/network/uji-host-iptables-vlan30.md`.
 
 ## Integrasi dengan Suricata IDS/IPS (`SID 1000001–1000006`)
 
