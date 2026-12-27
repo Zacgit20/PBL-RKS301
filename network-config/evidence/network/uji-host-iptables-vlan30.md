@@ -32,4 +32,4 @@ Untuk menutup celah *east-west traffic* intra-VLAN 30 (`10.10.30.0/29`) yang tid
 - Skrip hardening `db-server`: `database/hardening/iptables-db-server.sh`
 - Skrip hardening `db-backup`: `database/hardening/iptables-db-backup.sh`
 - Bukti raw lengkap (`/etc/iptables/rules.v4`, `/var/log/kern.log`, counter `iptables`, & JSON alert Wazuh): `database/hardening/evidence-host-iptables-vlan30.md`
-- Sinkronisasi rule deteksi Wazuh: `soc/wazuh/local_rules.xml` (`100134`–`100136`)
+- Sinkronisasi rule deteksi Wazuh: `soc/wazuh/local_rules.xml` (`100134`–`100137`)

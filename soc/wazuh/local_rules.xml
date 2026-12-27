@@ -296,4 +296,14 @@
     </mitre>
   </rule>
 
+  <!-- 100137: Critical Escalation for Repeated East-West Lateral Movement / Probing toward db-backup (VLAN 30) -->
+  <rule id="100137" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100135</if_matched_sid>
+    <description>ITCorner SOC (CRITICAL): Repeated east-west lateral movement or port probing toward db-backup (10.10.30.3) blocked by host iptables</description>
+    <mitre>
+      <id>T1021</id>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
 </group>

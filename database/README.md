@@ -24,7 +24,7 @@ database/
 ```
 
 ## Host-Based Firewall (`iptables` + `iptables-persistent`)
-Untuk menutup celah *east-west traffic* intra-VLAN 30 (tidak melewati OPNsense), `db-server` (`10.10.30.2`) dan `db-backup` (`10.10.30.3`) menerapkan `iptables` + `iptables-persistent` pada antarmuka `vlan30` dengan policy `INPUT/FORWARD DROP`, `OUTPUT ACCEPT`, anti-bypass IPv6 (`rules.v6`), *watchdog* auto-rollback 90 detik, serta logging rate-limited (`IPTABLES-DB-DROP: ` / `IPTABLES-BKP-DROP: `) yang terintegrasi ke Wazuh SIEM (`local_rules.xml` rule `100134–100136`). Host berbasis Docker (`web-server`, `soc-ir`, `honeypot-server`) dikecualikan agar tidak berkonflik dengan chain `DOCKER`/`DOCKER-USER`.
+Untuk menutup celah *east-west traffic* intra-VLAN 30 (tidak melewati OPNsense), `db-server` (`10.10.30.2`) dan `db-backup` (`10.10.30.3`) menerapkan `iptables` + `iptables-persistent` pada antarmuka `vlan30` dengan policy `INPUT/FORWARD DROP`, `OUTPUT ACCEPT`, anti-bypass IPv6 (`rules.v6`), *watchdog* auto-rollback 90 detik, serta logging rate-limited (`IPTABLES-DB-DROP: ` / `IPTABLES-BKP-DROP: `) yang terintegrasi ke Wazuh SIEM (`local_rules.xml` rule `100134–100137`). Host berbasis Docker (`web-server`, `soc-ir`, `honeypot-server`) dikecualikan agar tidak berkonflik dengan chain `DOCKER`/`DOCKER-USER`.
 
 ## Catatan Rekonsiliasi Skema
 - `init.sql` adalah skema target **8 tabel** (`users`, `categories`, `products`, `cart_items`, `orders`, `order_items`, `payments`, `reviews`) sesuai RPP Rev.4.
