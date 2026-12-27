@@ -5,7 +5,7 @@
         <img src="{{ url_for('static', filename=photo_path) }}"
              alt="Foto profil {{ name or 'Pengguna' }}"
              class="w-full h-full object-cover"
-             onerror="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden');">
+             data-avatar-img="true">
         <span class="hidden">{{ initials_text }}</span>
     {% else %}
         <span>{{ initials_text }}</span>

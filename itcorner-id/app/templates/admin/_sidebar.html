@@ -4,7 +4,7 @@
         <div class="flex items-center justify-between gap-2 mb-4 md:mb-6">
             <a href="{{ url_for('main.home') }}" class="font-bold text-xl tracking-tight text-white hover:text-blue-400 transition">ITCorner.id</a>
             <button type="button"
-                    onclick="document.getElementById('admin-sidebar-body').classList.toggle('hidden')"
+                    data-toggle-target="admin-sidebar-body"
                     class="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs font-semibold hover:bg-slate-700 transition"
                     aria-label="Toggle menu admin">
                 <span>Menu</span>
@@ -73,3 +73,4 @@
         <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium leading-tight">← Lihat Toko (Pelanggan)</a>
     </div>
 </aside>
+<script src="{{ url_for('static', filename='script.js') }}" defer></script>

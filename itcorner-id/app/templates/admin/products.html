@@ -147,7 +147,7 @@
                                                 text-emerald-600 hover:text-emerald-800
                                             {% else %}
                                                 text-rose-600 hover:text-rose-800
-                                            {% endif %}" onclick="return confirm('Ubah status produk ini?');">
+                                            {% endif %}" data-confirm-message="Ubah status produk ini?">
 
                                         <span class="w-1.5 h-1.5 rounded-full
                                             {% if p.is_active %}
@@ -174,7 +174,7 @@
 
                                 <form action="{{ url_for('admin.permanently_delete_product', product_id=p.id) }}"
                                     method="POST" class="inline"
-                                    onsubmit="return confirm('Yakin ingin menghapus produk ini secara permanen?');">
+                                    data-confirm-message="Yakin ingin menghapus produk ini secara permanen?">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                                     <button type="submit" class="text-rose-600 hover:underline font-semibold">
@@ -398,7 +398,6 @@
             </form>
         </div>
     </main>
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
 
     <!-- SPECIFICATION_FORM_SCRIPT -->
     <script>

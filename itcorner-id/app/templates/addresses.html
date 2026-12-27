@@ -240,7 +240,7 @@
 
                                     <form method="POST"
                                           action="{{ url_for('customer.delete_address', address_id=item.id) }}"
-                                          onsubmit="return confirm('Yakin ingin menghapus alamat ini?');">
+                                          data-confirm-message="Yakin ingin menghapus alamat ini?">
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <button type="submit"
                                                 class="inline-flex items-center justify-center gap-2 w-full min-h-10 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-100 transition">

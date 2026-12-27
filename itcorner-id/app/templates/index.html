@@ -212,7 +212,7 @@
 
                     <div class="flex justify-between items-center pt-2 border-t border-slate-100">
                         <span class="text-emerald-600 text-[11px] font-semibold">Stok {{ product.stock }}</span>
-                        <form onsubmit="addToCart(event, this)">
+                        <form data-add-to-cart-form="true">
                             <input type="hidden" name="product_id" value="{{ product.id }}">
                             <input type="hidden" name="quantity" value="1">
                             <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-1.5 px-3.5 rounded-xl text-xs transition shadow-sm">

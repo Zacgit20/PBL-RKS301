@@ -1,3 +1,34 @@
+// Guard global agar seluruh listener hanya terpasang sekali walau script.js dimuat berulang
+(function () {
+    if (window.__itcornerScriptInitialized) {
+        return;
+    }
+    window.__itcornerScriptInitialized = true;
+
+    function applyAvatarFallback(avatarImg) {
+        if (!avatarImg || !avatarImg.matches || !avatarImg.matches('img[data-avatar-img="true"]')) {
+            return;
+        }
+        avatarImg.classList.add('hidden');
+        if (avatarImg.nextElementSibling) {
+            avatarImg.nextElementSibling.classList.remove('hidden');
+        }
+    }
+
+    function checkBrokenAvatars() {
+        document.querySelectorAll('img[data-avatar-img="true"]').forEach(function (img) {
+            if (img.complete && img.naturalWidth === 0) {
+                applyAvatarFallback(img);
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', checkBrokenAvatars);
+    } else {
+        checkBrokenAvatars();
+    }
+
 // Script untuk Toggle Show/Hide Password
 document.addEventListener('DOMContentLoaded', function () {
     // 1. Ambil elemen ikon mata dan input password berdasarkan ID-nya
@@ -219,3 +250,91 @@ window.addEventListener('pageshow', function () {
     })
     .catch(error => console.error('Cart badge:', error));
 });
+
+// Delegated CSP-friendly event handlers (menggantikan inline onclick/onchange/onsubmit/onerror)
+    document.addEventListener('DOMContentLoaded', function () {
+        const autoDismissAlerts = document.querySelectorAll('[data-flash-alert="true"][data-auto-dismiss="true"]');
+        autoDismissAlerts.forEach(function (el) {
+            setTimeout(function () {
+                el.classList.add('opacity-0');
+                setTimeout(function () {
+                    if (el && el.parentNode) el.remove();
+                }, 300);
+            }, 3000);
+        });
+    });
+
+    document.addEventListener('click', function (event) {
+        const flashDismissBtn = event.target.closest('[data-flash-dismiss="true"]');
+        if (flashDismissBtn) {
+            const alertBox = flashDismissBtn.closest('[data-flash-alert]');
+            if (alertBox) alertBox.remove();
+            return;
+        }
+
+        const toggleBtn = event.target.closest('[data-toggle-target]');
+        if (toggleBtn) {
+            const targetEl = document.getElementById(toggleBtn.dataset.toggleTarget);
+            if (targetEl) targetEl.classList.toggle('hidden');
+            return;
+        }
+
+        const printBtn = event.target.closest('[data-print-page="true"]');
+        if (printBtn) {
+            window.print();
+            return;
+        }
+
+        const cartBtn = event.target.closest('[data-cart-action]');
+        if (cartBtn) {
+            const action = cartBtn.dataset.cartAction;
+            const productId = cartBtn.dataset.id;
+            if (action === 'decrease' || action === 'increase') {
+                updateCartQuantity(productId, action);
+            } else if (action === 'remove') {
+                removeFromCart(productId);
+            }
+            return;
+        }
+
+        const addToCartBtn = event.target.closest('[data-add-to-cart-btn="true"]');
+        if (addToCartBtn && addToCartBtn.form) {
+            addToCart(event, addToCartBtn.form);
+            return;
+        }
+
+        const confirmBtn = event.target.closest('button[data-confirm-message], a[data-confirm-message]');
+        if (confirmBtn && !confirm(confirmBtn.dataset.confirmMessage)) {
+            event.preventDefault();
+        }
+    });
+
+    document.addEventListener('change', function (event) {
+        const autoSubmitEl = event.target.closest('[data-auto-submit="true"]');
+        if (!autoSubmitEl || !autoSubmitEl.form) return;
+        if (autoSubmitEl.type === 'file') {
+            if (autoSubmitEl.files && autoSubmitEl.files.length > 0) {
+                autoSubmitEl.form.submit();
+            }
+        } else {
+            autoSubmitEl.form.submit();
+        }
+    });
+
+    document.addEventListener('submit', function (event) {
+        const addToCartForm = event.target.closest('form[data-add-to-cart-form="true"]');
+        if (addToCartForm) {
+            addToCart(event, addToCartForm);
+            return;
+        }
+
+        const confirmForm = event.target.closest('form[data-confirm-message]');
+        if (confirmForm && !confirm(confirmForm.dataset.confirmMessage)) {
+            event.preventDefault();
+        }
+    });
+
+    document.addEventListener('error', function (event) {
+        applyAvatarFallback(event.target);
+    }, true);
+})();

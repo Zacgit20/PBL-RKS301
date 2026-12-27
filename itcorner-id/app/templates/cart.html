@@ -76,17 +76,17 @@
                             <div
                                 class="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-slate-50 self-start sm:self-auto">
                                 <button type="button" data-id="{{ item.product.id }}"
-                                    onclick="updateCartQuantity(this.dataset.id, 'decrease')"
+                                    data-cart-action="decrease"
                                     class="px-2.5 py-1 text-slate-500 hover:bg-slate-200 font-bold text-sm transition">-</button>
                                 <span class="px-3 py-1 text-xs font-bold text-slate-800 bg-white">{{ item.quantity
                                     }}</span>
                                 <button type="button" data-id="{{ item.product.id }}"
-                                    onclick="updateCartQuantity(this.dataset.id, 'increase')"
+                                    data-cart-action="increase"
                                     class="px-2.5 py-1 text-blue-600 hover:bg-slate-200 font-bold text-sm transition">+</button>
                             </div>
                             <p class="font-bold text-slate-900 text-base">{{ item.subtotal }}</p>
                             <button type="button" data-id="{{ item.product.id }}"
-                                onclick="removeFromCart(this.dataset.id)"
+                                data-cart-action="remove"
                                 class="text-red-500 hover:underline text-xs font-medium">Hapus produk</button>
                         </div>
                     </div>
