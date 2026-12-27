@@ -57,7 +57,7 @@
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Peran</label>
-                    <select name="role" onchange="this.form.submit()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                    <select name="role" data-auto-submit="true" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
                         <option value="all" {% if role_filter == 'all' %}selected{% endif %}>Semua peran</option>
                         <option value="Pelanggan" {% if role_filter == 'Pelanggan' %}selected{% endif %}>Pelanggan</option>
                         <option value="Admin" {% if role_filter == 'Admin' %}selected{% endif %}>Admin</option>
@@ -65,7 +65,7 @@
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Status akun</label>
-                    <select name="status" onchange="this.form.submit()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                    <select name="status" data-auto-submit="true" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
                         <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Semua status</option>
                         <option value="Aktif" {% if status_filter == 'Aktif' %}selected{% endif %}>Aktif</option>
                         <option value="Nonaktif" {% if status_filter == 'Nonaktif' %}selected{% endif %}>Nonaktif</option>

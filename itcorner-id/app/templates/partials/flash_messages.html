@@ -17,24 +17,12 @@
                     {% endif %}">
                     <span>{{ message }}</span>
                     <button type="button"
-                            onclick="this.closest('[data-flash-alert]').remove()"
+                            data-flash-dismiss="true"
                             class="flex-shrink-0 opacity-60 hover:opacity-100 leading-none text-base font-bold px-1"
                             aria-label="Tutup notifikasi">&times;</button>
                 </div>
             {% endfor %}
         </div>
-        <script>
-            (function () {
-                const autoDismissAlerts = document.querySelectorAll('[data-flash-alert="true"][data-auto-dismiss="true"]');
-                autoDismissAlerts.forEach(function (el) {
-                    setTimeout(function () {
-                        el.classList.add('opacity-0');
-                        setTimeout(function () {
-                            if (el && el.parentNode) el.remove();
-                        }, 300);
-                    }, 3000);
-                });
-            })();
-        </script>
+        <script src="{{ url_for('static', filename='script.js') }}" defer></script>
     {% endif %}
 {% endwith %}

@@ -47,7 +47,7 @@
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Status pesanan</label>
-                    <select name="status" onchange="this.form.submit()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                    <select name="status" data-auto-submit="true" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
                         <option value="all" {% if status_filter == 'all' %}selected{% endif %}>Semua status</option>
                         <option value="Menunggu Pembayaran" {% if status_filter == 'Menunggu Pembayaran' %}selected{% endif %}>Menunggu Pembayaran</option>
                         <option value="Diproses" {% if status_filter == 'Diproses' %}selected{% endif %}>Diproses</option>
