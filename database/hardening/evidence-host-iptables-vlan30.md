@@ -158,3 +158,5 @@ Sampel live JSON alert dari `/var/ossec/logs/alerts/alerts.json` (rules `100134`
 *(Catatan teknis: rule `100134` dan `100135` wajib menggunakan `<if_sid>4100</if_sid>` karena decoder `kernel` bawaan Wazuh mengelompokkan event firewall ke rule induk `4100` level 0.)*
 
 *(Tindak lanjut review PR #22: rule eskalasi `100137` — Level 10, `frequency=5/60s`, `<if_matched_sid>100135</if_matched_sid>` — ditambahkan pada `soc/wazuh/local_rules.xml` agar deteksi probing/lateral movement berulang ke `db-backup` setara dengan `db-server`.)*
+
+*(False Positive Tuning 27 Des 2026: ditambahkan silent `DROP` untuk `--dst-type MULTICAST` (baris 8) dan `--dst-type BROADCAST` (baris 9) tepat sebelum rule `LOG` di `db-server` & `db-backup` untuk menghentikan 67 paket / 21.976 bytes spam DHCP Discover `SRC=0.0.0.0 DST=255.255.255.255 UDP 68->67` pada `IN=ens160` yang sempat memicu alert Level 10 `100136`/`100137` di Telegram. Trafik unicast/east-west tetap tercatat penuh.)*
