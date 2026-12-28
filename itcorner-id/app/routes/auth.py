@@ -34,6 +34,12 @@ auth_bp = Blueprint('auth', __name__)
 
 @auth_bp.errorhandler(429)
 def handle_rate_limit(error):
+    logging.warning(
+        "RATE LIMIT EXCEEDED: endpoint=%s, IP=%s",
+        request.endpoint,
+        request.remote_addr,
+    )
+
     if request.endpoint == 'auth.request_activation':
         return render_template(
             'request_activation.html',
@@ -91,7 +97,7 @@ def _login_email_key():
 @auth_bp.route('/login', methods=['GET', 'POST'])
 @limiter.limit("5 per minute", methods=["POST"])
 @limiter.limit(
-    "3 per minute",
+    "5 per minute",
     key_func=_login_email_key,
     methods=["POST"]
 )

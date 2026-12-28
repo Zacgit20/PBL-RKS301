@@ -244,15 +244,56 @@ def register_error_handlers(target_app):
             400
         )
 
+    _rate_limit_targets = {
+        "customer.checkout": (
+            "customer.checkout",
+            "Kembali ke Halaman Checkout",
+        ),
+        "customer.upload_profile_photo": (
+            "customer.profile",
+            "Kembali ke Profil Saya",
+        ),
+    }
+
+    def _wants_json_429():
+        return (
+            request.path.endswith("/midtrans/token")
+            or request.is_json
+            or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or (
+                request.accept_mimetypes["application/json"]
+                > request.accept_mimetypes["text/html"]
+            )
+        )
+
     @target_app.errorhandler(429)
     def handle_rate_limit_error(error):
-        if request.path.endswith("/midtrans/token"):
+        current_app.logger.warning(
+            "RATE LIMIT EXCEEDED: endpoint=%s, IP=%s",
+            request.endpoint,
+            request.remote_addr,
+        )
+        if _wants_json_429():
+            message = (
+                "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                if request.path.endswith("/midtrans/token")
+                else "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
+            )
+            return jsonify({"error": message}), 429
+
+        target_info = _rate_limit_targets.get(request.endpoint)
+        if target_info is not None:
+            target_endpoint, back_label = target_info
             return (
-                jsonify({
-                    "error": "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
-                }),
+                render_template(
+                    "rate_limit.html",
+                    rate_limit_message="Terlalu banyak percobaan. Silakan coba beberapa saat lagi.",
+                    back_url=url_for(target_endpoint),
+                    back_label=back_label,
+                ),
                 429,
             )
+
         return error.get_response()
 
     @target_app.errorhandler(500)

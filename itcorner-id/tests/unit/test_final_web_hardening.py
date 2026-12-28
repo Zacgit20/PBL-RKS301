@@ -1,5 +1,6 @@
 import hashlib
 import io
+import logging
 import os
 import re
 import sys
@@ -353,8 +354,8 @@ def test_admin_sidebar_logout_uses_post_with_csrf():
         limiter.enabled = prev_enabled
 
 
-def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
-    """Verifikasi rate limit register, checkout, profile/photo, dan login per-email tanpa mengunci IP bersama."""
+def test_rate_limits_register_checkout_profile_photo_and_login_per_email(caplog):
+    """Verifikasi rate limit register, checkout, profile/photo, dan login 5/min per-email selaras Wazuh."""
     prev_enabled = limiter.enabled
     with tempfile.TemporaryDirectory() as tmpdir:
         rl_app = _build_test_app(tmpdir=tmpdir, csrf_enabled=False, enable_limiter=True)
@@ -400,17 +401,56 @@ def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
 
             client = rl_app.test_client()
 
-            # 2. Login per-email (3/min) memblokir alice@example.com tetapi TIDAK mengunci bob@example.com di IP sama
-            shared_ip = {"REMOTE_ADDR": "10.9.9.9"}
-            for _ in range(3):
-                r = client.post(
+            # 2a. 5 percobaan login gagal ke 1 email dari 1 IP menghasilkan 5 log LOGIN FAILED: (Rule 100102 Wazuh),
+            # lalu percobaan ke-6 ditolak HTTP 429 dan mencatat RATE LIMIT EXCEEDED tanpa membocorkan kredensial.
+            wazuh_ip = {"REMOTE_ADDR": "10.2.2.2"}
+            secret_attempt = "WrongSecretPass999!"
+            target_email = "rl.cust@example.com"
+            with caplog.at_level(logging.WARNING):
+                for _ in range(5):
+                    r_fail = client.post(
+                        "/login",
+                        data={"email": target_email, "password": secret_attempt},
+                        environ_base=wazuh_ip,
+                    )
+                    assert r_fail.status_code == 200
+
+                login_failed_logs = [
+                    rec for rec in caplog.records if "LOGIN FAILED:" in rec.getMessage()
+                ]
+                assert len(login_failed_logs) == 5
+
+                caplog.clear()
+                r_rl_blocked = client.post(
+                    "/login",
+                    data={"email": target_email, "password": secret_attempt},
+                    environ_base=wazuh_ip,
+                )
+                assert r_rl_blocked.status_code == 429
+                assert "Terlalu banyak percobaan login." in r_rl_blocked.get_data(as_text=True)
+
+            rate_limit_logs = [
+                rec.getMessage()
+                for rec in caplog.records
+                if "RATE LIMIT EXCEEDED:" in rec.getMessage()
+            ]
+            assert len(rate_limit_logs) == 1
+            assert "endpoint=auth.login" in rate_limit_logs[0]
+            assert "IP=10.2.2.2" in rate_limit_logs[0]
+            assert secret_attempt not in caplog.text
+            assert target_email not in caplog.text
+
+            # 2b. Login per-email (5/min) lintas IP memblokir variasi alice pada percobaan ke-6,
+            # namun tidak memblokir bob@example.com pada IP terpisah lain maupun shared IP dengan kuota IP tersedia.
+            for idx, ip in enumerate(("10.1.0.1", "10.1.0.2", "10.1.0.3", "10.1.0.4", "10.1.0.5")):
+                r_ip = client.post(
                     "/login",
                     data={"email": "alice@example.com", "password": "wrong"},
-                    environ_base=shared_ip,
+                    environ_base={"REMOTE_ADDR": ip},
                 )
-                assert r.status_code == 200
+                assert r_ip.status_code == 200, idx
 
-            # Percobaan 4, 5, 6 untuk alice (variasi spasi/kapitalisasi) ditolak 429 dan tidak menghabiskan kuota IP bob
+            shared_ip = {"REMOTE_ADDR": "10.9.9.9"}
             for variant in ("  ALICE@example.com ", "Alice@Example.com", "alice@example.com"):
                 r_blocked = client.post(
                     "/login",
@@ -425,21 +465,6 @@ def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
                 environ_base=shared_ip,
             )
             assert r_bob.status_code == 200
-
-            # Login per-email lintas IP tetap dibatasi oleh akun email yang sama
-            for idx, ip in enumerate(("10.1.0.1", "10.1.0.2", "10.1.0.3")):
-                r_ip = client.post(
-                    "/login",
-                    data={"email": "crossip@example.com", "password": "wrong"},
-                    environ_base={"REMOTE_ADDR": ip},
-                )
-                assert r_ip.status_code == 200, idx
-            r_cross_blocked = client.post(
-                "/login",
-                data={"email": "crossip@example.com", "password": "wrong"},
-                environ_base={"REMOTE_ADDR": "10.1.0.4"},
-            )
-            assert r_cross_blocked.status_code == 429
 
             # Batas IP (5/min) tetap memblokir spray email berbeda pada IP yang sama
             spray_ip = {"REMOTE_ADDR": "10.8.8.8"}
@@ -464,7 +489,7 @@ def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
             assert r_reg_blocked.status_code == 429
             assert "Terlalu banyak percobaan pendaftaran." in r_reg_blocked.get_data(as_text=True)
 
-            # 4. Rate limit /checkout (5/min POST) dan /profile/photo (5/min POST)
+            # 4. Rate limit /checkout (5/min POST) dan /profile/photo (5/min POST) -> HTTP 429 ramah, aman, & JSON AJAX
             with client.session_transaction() as sess:
                 sess["user_id"] = cust_id
                 sess["role"] = "Pelanggan"
@@ -473,7 +498,35 @@ def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
             for _ in range(5):
                 r_co = client.post("/checkout", data={}, environ_base=checkout_ip)
                 assert r_co.status_code == 302
-            assert client.post("/checkout", data={}, environ_base=checkout_ip).status_code == 429
+
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                r_co_blocked = client.post(
+                    "/checkout?next=https://evil.example/phish",
+                    data={"next": "https://evil.example/phish"},
+                    headers={"Referer": "https://evil.example/ref"},
+                    environ_base=checkout_ip,
+                )
+            assert r_co_blocked.status_code == 429
+            co_html = r_co_blocked.get_data(as_text=True)
+            assert "Terlalu banyak percobaan. Silakan coba beberapa saat lagi." in co_html
+            assert 'href="/checkout"' in co_html
+            assert "evil.example" not in co_html
+            assert "Location" not in r_co_blocked.headers
+            assert any(
+                "RATE LIMIT EXCEEDED: endpoint=customer.checkout, IP=10.6.6.6" in r.getMessage()
+                for r in caplog.records
+            )
+
+            r_co_json = client.post(
+                "/checkout",
+                headers={"Accept": "application/json"},
+                environ_base=checkout_ip,
+            )
+            assert r_co_json.status_code == 429
+            assert r_co_json.get_json() == {
+                "error": "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
+            }
 
             photo_ip = {"REMOTE_ADDR": "10.5.5.5"}
             for _ in range(5):
@@ -484,12 +537,36 @@ def test_rate_limits_register_checkout_profile_photo_and_login_per_email():
                     environ_base=photo_ip,
                 )
                 assert r_ph.status_code == 302
-            assert client.post(
+
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                r_ph_blocked = client.post(
+                    "/profile/photo?next=https://evil.example/phish",
+                    data={"profile_photo": (_make_png_bytes(), "avatar.png")},
+                    content_type="multipart/form-data",
+                    headers={"Referer": "https://evil.example/ref"},
+                    environ_base=photo_ip,
+                )
+            assert r_ph_blocked.status_code == 429
+            ph_html = r_ph_blocked.get_data(as_text=True)
+            assert "Terlalu banyak percobaan. Silakan coba beberapa saat lagi." in ph_html
+            assert 'href="/profile"' in ph_html
+            assert "evil.example" not in ph_html
+            assert "Location" not in r_ph_blocked.headers
+            assert any(
+                "RATE LIMIT EXCEEDED: endpoint=customer.upload_profile_photo, IP=10.5.5.5" in r.getMessage()
+                for r in caplog.records
+            )
+
+            r_ph_ajax = client.post(
                 "/profile/photo",
-                data={"profile_photo": (_make_png_bytes(), "avatar.png")},
-                content_type="multipart/form-data",
+                headers={"X-Requested-With": "XMLHttpRequest"},
                 environ_base=photo_ip,
-            ).status_code == 429
+            )
+            assert r_ph_ajax.status_code == 429
+            assert r_ph_ajax.get_json() == {
+                "error": "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
+            }
         finally:
             with rl_app.app_context():
                 db.session.remove()
