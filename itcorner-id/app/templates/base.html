@@ -142,9 +142,9 @@
             <div>
                 <h5 class="text-white font-bold mb-4">Belanja</h5>
                 <ul class="space-y-2">
-                    <li><a href="#" class="hover:text-white">Laptop</a></li>
-                    <li><a href="#" class="hover:text-white">Monitor</a></li>
-                    <li><a href="#" class="hover:text-white">Aksesori</a></li>
+                    <li><a href="{{ url_for('main.home', category='Laptop') }}" class="hover:text-white">Laptop</a></li>
+                    <li><a href="{{ url_for('main.home', category='Monitor') }}" class="hover:text-white">Monitor</a></li>
+                    <li><a href="{{ url_for('main.home', category='Aksesori') }}" class="hover:text-white">Aksesori</a></li>
                 </ul>
             </div>
             <div>

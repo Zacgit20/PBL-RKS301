@@ -24,7 +24,7 @@ from app.models import (
     Product, User, UserAddress, Order, OrderItem,
     OrderCancellationRequest, Payment, PaymentProof, ProductReview
 )
-from app.utils import format_rupiah
+from app.utils import format_rupiah, format_wib_datetime
 from app.utils.cancellations import (
     CANCELLATION_REASON_CATEGORIES,
     MANUAL_EXPIRY_REASON_CATEGORY,
@@ -2002,6 +2002,16 @@ def order_detail(order_id):
     midtrans_enabled = is_midtrans_available()
     is_midtrans_prod = bool(current_app.config.get("MIDTRANS_IS_PRODUCTION"))
 
+    cancel_deadline_wib = (
+        format_wib_datetime(cancel_eligibility["deadline_at"])
+        if (
+            cancel_eligibility
+            and cancel_eligibility.get("mode") == "auto"
+            and cancel_eligibility.get("deadline_at")
+        )
+        else None
+    )
+
     return render_template(
         "order_detail.html",
         order=order,
@@ -2009,6 +2019,7 @@ def order_detail(order_id):
         latest_proof=latest_proof,
         latest_cancel=latest_cancel,
         cancel_eligibility=cancel_eligibility,
+        cancel_deadline_wib=cancel_deadline_wib,
         cancellation_reasons=CANCELLATION_REASON_CATEGORIES,
         order_notification=order_notification,
         shipping_info=shipping_info,

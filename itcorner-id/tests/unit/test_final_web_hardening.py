@@ -533,3 +533,120 @@ def test_session_lifetime_12_hours_configured_and_applied_on_login(hardening_app
     with client.session_transaction() as sess:
         assert sess.permanent is True
         assert sess["email"] == "cust.hardening@example.com"
+
+
+def test_order_detail_auto_cancel_deadline_displays_wib_and_keeps_utc_backend(hardening_app):
+    """Deadline auto-cancel 15 menit tampil dalam WIB sementara perhitungan backend tetap UTC."""
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    from app.utils.cancellations import evaluate_cancellation_eligibility
+
+    fixed_created_utc = datetime(2026, 12, 28, 12, 0, 0)
+    fixed_now_utc = datetime(2026, 12, 28, 12, 5, 0)
+
+    with hardening_app.app_context():
+        customer = User.query.filter_by(email="cust.hardening@example.com").first()
+        product = Product(
+            sku="WIB-01",
+            name="Produk Uji WIB",
+            category="Laptop",
+            price_num=Decimal("1000000"),
+            stock=5,
+            is_active=True,
+        )
+        db.session.add(product)
+        db.session.flush()
+
+        order = Order(
+            id="ORD-WIB-TEST",
+            user_id=customer.id,
+            total_amount=Decimal("1000000"),
+            shipping_fee=Decimal("0"),
+            status="Menunggu Pembayaran",
+            recipient_name="Customer",
+            recipient_phone="081234567891",
+            shipping_address="Jl. Uji WIB",
+            province="Kepulauan Riau",
+            city="Batam",
+            district="Batam Kota",
+            postal_code="29461",
+            created_at=fixed_created_utc,
+        )
+        payment = Payment(
+            id="PAY-WIB-TEST",
+            user_id=customer.id,
+            order_id=order.id,
+            amount_num=Decimal("1000000"),
+            method="Transfer BCA",
+            status="Menunggu Pembayaran",
+        )
+        item = OrderItem(
+            order_id=order.id,
+            product_id=product.id,
+            quantity=1,
+            price_at_purchase=Decimal("1000000"),
+        )
+        db.session.add_all([order, payment, item])
+        db.session.commit()
+
+        # Backend tetap mengembalikan deadline UTC (12:00 + 15m = 12:15 UTC)
+        elig = evaluate_cancellation_eligibility(order, payment=payment, now=fixed_now_utc)
+        assert elig["mode"] == "auto"
+        assert elig["deadline_at"] == datetime(2026, 12, 28, 12, 15, 0)
+        cust_info = (customer.id, customer.email, customer.name, customer.role)
+
+    client = hardening_app.test_client()
+    _login_session(client, *cust_info)
+
+    class _FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return fixed_now_utc
+            return fixed_now_utc.replace(tzinfo=timezone.utc).astimezone(tz)
+
+    with patch("app.utils.cancellations.datetime", _FixedDateTime):
+        res = client.get("/orders/ORD-WIB-TEST")
+
+    assert res.status_code == 200
+    html = res.get_data(as_text=True)
+    assert "28 Dec 2026, 19:15 WIB" in html
+    assert "12:15 UTC" not in html
+
+
+def test_footer_category_links_and_checkout_cart_breadcrumb_navigation(hardening_app):
+    """Link kategori footer di base.html dan breadcrumb Keranjang di checkout.html mengarah ke route valid."""
+    with hardening_app.app_context():
+        customer = User.query.filter_by(email="cust.hardening@example.com").first()
+        product = Product(
+            sku="NAV-01",
+            name="Produk Uji Navigasi",
+            category="Laptop",
+            price_num=Decimal("1000000"),
+            stock=5,
+            is_active=True,
+        )
+        db.session.add(product)
+        db.session.commit()
+        cust_info = (customer.id, customer.email, customer.name, customer.role)
+        prod_id = product.id
+
+    client = hardening_app.test_client()
+
+    home_res = client.get("/")
+    assert home_res.status_code == 200
+    home_html = home_res.get_data(as_text=True)
+    assert 'href="/home?category=Laptop"' in home_html
+    assert 'href="/home?category=Monitor"' in home_html
+    assert 'href="/home?category=Aksesori"' in home_html
+    assert client.get("/home?category=Laptop").status_code == 200
+
+    _login_session(client, *cust_info)
+    with client.session_transaction() as sess:
+        sess["cart"] = [{"product_id": prod_id, "quantity": 1}]
+
+    co_res = client.get("/checkout")
+    assert co_res.status_code == 200
+    co_html = co_res.get_data(as_text=True)
+    assert '<a href="/cart" class="hover:text-blue-600">Keranjang</a>' in co_html
+    assert '<a href="#" class="hover:text-blue-600">Keranjang</a>' not in co_html
