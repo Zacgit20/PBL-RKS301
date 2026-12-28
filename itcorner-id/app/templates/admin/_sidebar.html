@@ -63,6 +63,12 @@
                 <p class="font-bold text-slate-400 uppercase tracking-wider leading-tight">RUANG KERJA TOKO</p>
                 <p class="leading-tight">ITCorner.id • Jakarta</p>
                 <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium leading-tight">← Lihat Toko (Pelanggan)</a>
+                <form method="POST" action="{{ url_for('auth.logout') }}" class="mt-3">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="text-[11px] text-rose-400 hover:text-rose-300 font-semibold transition">
+                        Keluar
+                    </button>
+                </form>
             </div>
         </div>
     </div>
@@ -71,6 +77,12 @@
         <p class="font-bold text-slate-400 uppercase tracking-wider leading-tight">RUANG KERJA TOKO</p>
         <p class="leading-tight">ITCorner.id • Jakarta</p>
         <a href="{{ url_for('main.home') }}" class="inline-block mt-2 text-[11px] text-blue-400 hover:underline font-medium leading-tight">← Lihat Toko (Pelanggan)</a>
+        <form method="POST" action="{{ url_for('auth.logout') }}" class="mt-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="text-[11px] text-rose-400 hover:text-rose-300 font-semibold transition">
+                Keluar
+            </button>
+        </form>
     </div>
 </aside>
 <script src="{{ url_for('static', filename='script.js') }}" defer></script>

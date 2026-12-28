@@ -52,6 +52,16 @@ def handle_rate_limit(error):
             )
         ), 429
 
+    if request.endpoint == 'auth.register':
+        return render_template(
+            'register.html',
+            form=RegisterForm(),
+            form_error=(
+                "Terlalu banyak percobaan pendaftaran. "
+                "Silakan tunggu sebentar sebelum mencoba lagi."
+            )
+        ), 429
+
     return render_template(
         'login.html',
         form=LoginForm(),
@@ -64,8 +74,27 @@ def handle_rate_limit(error):
 
 
 
+def _normalized_email_rate_limit_key(prefix):
+    """Bentuk key rate limit per email ter-normalisasi menggunakan hash SHA-256."""
+    email = (request.form.get('email') or '').strip().lower()
+    if not email:
+        return f"{prefix}-ip:{get_remote_address()}"
+    email_hash = hashlib.sha256(email.encode('utf-8')).hexdigest()
+    return f"{prefix}-email:{email_hash}"
+
+
+def _login_email_key():
+    """Bentuk key rate limit login per email ter-normalisasi."""
+    return _normalized_email_rate_limit_key("login")
+
+
 @auth_bp.route('/login', methods=['GET', 'POST'])
 @limiter.limit("5 per minute", methods=["POST"])
+@limiter.limit(
+    "3 per minute",
+    key_func=_login_email_key,
+    methods=["POST"]
+)
 def login():
     form = LoginForm()
     email_error = None
@@ -108,6 +137,7 @@ def login():
         else:
             guest_cart = session.get('cart', [])
             session.clear()
+            session.permanent = True
             session['user_id'] = user.id
             session['email'] = user.email
             session['user_name'] = user.name
@@ -174,6 +204,7 @@ def logout():
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
+@limiter.limit("5 per minute", methods=["POST"])
 def register():
     form = RegisterForm()
     form_error = None
@@ -297,12 +328,8 @@ def _no_referrer(response):
 
 
 def _forgot_password_email_key():
-    """Bentuk key rate limit per email ter-normalisasi menggunakan hash SHA-256."""
-    email = (request.form.get('email') or '').strip().lower()
-    if not email:
-        return f"forgot-ip:{get_remote_address()}"
-    email_hash = hashlib.sha256(email.encode('utf-8')).hexdigest()
-    return f"forgot-email:{email_hash}"
+    """Bentuk key rate limit pemulihan password per email ter-normalisasi."""
+    return _normalized_email_rate_limit_key("forgot")
 
 
 @auth_bp.route('/forgot_password', methods=['GET', 'POST'])

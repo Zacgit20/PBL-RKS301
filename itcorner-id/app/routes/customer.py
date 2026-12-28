@@ -416,6 +416,7 @@ def edit_product_review(product_id, review_id):
             ProductReview.user_id == user.id,
             OrderItem.product_id == product_id,
             Order.user_id == user.id,
+            Order.status != 'Dibatalkan',
             Payment.user_id == user.id,
             Payment.status == 'Disetujui'
         )
@@ -785,6 +786,7 @@ def buy_now():
 
 
 @customer_bp.route('/checkout', methods=['GET', 'POST'])
+@limiter.limit("5 per minute", methods=["POST"])
 def checkout():
     if 'user_id' not in session:
         flash("Silakan login terlebih dahulu.", "warning")
@@ -1596,6 +1598,7 @@ def _get_authenticated_active_user():
 
 
 @customer_bp.route('/profile/photo', methods=['POST'])
+@limiter.limit("5 per minute", methods=["POST"])
 def upload_profile_photo():
     """Mengunggah atau mengganti foto profil pengguna (Admin & Pelanggan)."""
     from app.utils.profile_photo import (

@@ -119,7 +119,7 @@ def admin_dashboard():
 
         total_products = db.session.query(
             func.count(Product.id)
-        ).scalar() or 0
+        ).filter(Product.is_active.is_(True)).scalar() or 0
 
         total_users = db.session.query(
             func.count(User.id)

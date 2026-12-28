@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import Flask, current_app, render_template, request, redirect, session, url_for, flash, jsonify
 from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -41,6 +41,7 @@ app.config["SESSION_COOKIE_SECURE"] = (
     os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
 )
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
 # Validasi Host header (defense-in-depth di lapisan Flask)
 _default_trusted_hosts = "itcorner.id,127.0.0.1,localhost"
