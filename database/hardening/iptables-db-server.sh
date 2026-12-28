@@ -132,6 +132,10 @@ iptables -A INPUT -i "${IFACE}" -p tcp -s "${WEB_IP}" --dport 5432 -m conntrack 
 iptables -A INPUT -i "${IFACE}" -p icmp --icmp-type echo-request -s "${MGMT_IP}" -m limit --limit 5/sec --limit-burst 10 -j ACCEPT
 iptables -A INPUT -i "${IFACE}" -p icmp --icmp-type echo-request -s "${GW_IP}" -m limit --limit 5/sec --limit-burst 10 -j ACCEPT
 
+# Silent DROP trafik rutin multicast/broadcast (mis. DHCP Discover 0.0.0.0 -> 255.255.255.255) agar tidak memicu false positive alert
+iptables -A INPUT -m addrtype --dst-type MULTICAST -j DROP
+iptables -A INPUT -m addrtype --dst-type BROADCAST -j DROP
+
 # Logging rate-limited sebelum default DROP
 iptables -A INPUT -m limit --limit 10/min --limit-burst 20 -j LOG --log-prefix "${LOG_PREFIX_V4}" --log-level 4
 
