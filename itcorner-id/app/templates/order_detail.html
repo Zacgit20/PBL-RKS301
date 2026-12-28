@@ -80,7 +80,14 @@
 
 
     {% if payment and payment.method == 'Midtrans Snap' %}
-    <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4" id="midtrans-payment-card">
+    <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+         id="midtrans-payment-card"
+         {% if midtrans_enabled and order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' %}
+         data-snap-token="{{ payment.snap_token or '' }}"
+         data-token-endpoint="{{ url_for('customer.create_midtrans_snap_token', order_id=order.id) }}"
+         data-detail-url="{{ url_for('customer.order_detail', order_id=order.id) }}"
+         data-auto-open="{{ 'true' if auto_open_snap else 'false' }}"
+         {% endif %}>
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
                 <h2 class="font-bold text-slate-800">Pembayaran Online (Midtrans Snap)</h2>
@@ -494,100 +501,7 @@
 </div>
 
 {% if payment and payment.method == 'Midtrans Snap' and midtrans_enabled and order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' %}
-<script src="{{ midtrans_snap_js_url }}" data-client-key="{{ midtrans_client_key }}" onerror="window.__midtransSnapLoadFailed = true;"></script>
-<script>
-(function () {
-    const payBtn = document.getElementById("pay-midtrans-btn");
-    const infoEl = document.getElementById("midtrans-ui-info");
-    if (!payBtn) return;
-
-    let currentToken = {{ (payment.snap_token or '') | tojson }};
-    let isSnapOpen = false;
-    const tokenEndpoint = {{ url_for('customer.create_midtrans_snap_token', order_id=order.id) | tojson }};
-    const detailUrl = {{ url_for('customer.order_detail', order_id=order.id) | tojson }};
-    const autoOpen = {{ auto_open_snap | tojson }};
-    const snapLoadErrorMsg = "Skrip Midtrans Snap gagal dimuat di browser. Muat ulang halaman atau gunakan tautan Snap Simulator jika tersedia.";
-
-    function setInfo(text) {
-        if (infoEl) infoEl.textContent = text;
-    }
-
-    function resetButton() {
-        isSnapOpen = false;
-        payBtn.disabled = false;
-    }
-
-    async function launchSnap() {
-        if (isSnapOpen) return;
-        isSnapOpen = true;
-        payBtn.disabled = true;
-        try {
-            if (!currentToken) {
-                setInfo("Menyiapkan sesi pembayaran Midtrans Snap...");
-                const meta = document.querySelector('meta[name="csrf-token"]');
-                const resp = await fetch(tokenEndpoint, {
-                    method: "POST",
-                    headers: {
-                        "X-CSRFToken": meta ? meta.getAttribute("content") : ""
-                    }
-                });
-                const contentType = resp.headers.get("content-type") || "";
-                const data = contentType.includes("application/json")
-                    ? await resp.json()
-                    : {};
-                if (!resp.ok || !data.snap_token) {
-                    const fallbackMsg = resp.status === 429
-                        ? "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
-                        : "Gagal memuat sesi pembayaran Midtrans.";
-                    setInfo(data.error || fallbackMsg);
-                    resetButton();
-                    return;
-                }
-                currentToken = data.snap_token;
-            }
-
-            if (window.__midtransSnapLoadFailed || typeof window.snap === "undefined") {
-                setInfo(snapLoadErrorMsg);
-                resetButton();
-                return;
-            }
-
-            window.snap.pay(currentToken, {
-                onSuccess: function () {
-                    setInfo("Simulasi selesai. Memuat status terbaru dari server...");
-                    window.location.href = detailUrl;
-                },
-                onPending: function () {
-                    setInfo("Menunggu penyelesaian pembayaran. Memuat status terbaru...");
-                    window.location.href = detailUrl;
-                },
-                onError: function () {
-                    resetButton();
-                    setInfo("Pembayaran gagal atau ditolak pada Midtrans Snap.");
-                },
-                onClose: function () {
-                    resetButton();
-                    setInfo("Jendela pembayaran ditutup. Anda dapat melanjutkan pembayaran kapan saja sebelum kedaluwarsa.");
-                }
-            });
-        } catch (err) {
-            resetButton();
-            setInfo("Terjadi kendala jaringan saat membuka Midtrans Snap.");
-        }
-    }
-
-    payBtn.addEventListener("click", launchSnap);
-    if (autoOpen && currentToken) {
-        if (window.__midtransSnapLoadFailed || typeof window.snap === "undefined") {
-            setInfo(snapLoadErrorMsg);
-        } else {
-            launchSnap();
-        }
-    } else if (window.__midtransSnapLoadFailed) {
-        setInfo(snapLoadErrorMsg);
-    }
-})();
-</script>
+<script id="midtrans-snap-script" src="{{ midtrans_snap_js_url }}" data-client-key="{{ midtrans_client_key }}"></script>
 {% endif %}
 
 {% endblock %}
