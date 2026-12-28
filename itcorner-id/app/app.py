@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import Flask, current_app, render_template, request, redirect, session, url_for, flash, jsonify
 from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -41,6 +41,7 @@ app.config["SESSION_COOKIE_SECURE"] = (
     os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
 )
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
 # Validasi Host header (defense-in-depth di lapisan Flask)
 _default_trusted_hosts = "itcorner.id,127.0.0.1,localhost"
@@ -243,15 +244,56 @@ def register_error_handlers(target_app):
             400
         )
 
+    _rate_limit_targets = {
+        "customer.checkout": (
+            "customer.checkout",
+            "Kembali ke Halaman Checkout",
+        ),
+        "customer.upload_profile_photo": (
+            "customer.profile",
+            "Kembali ke Profil Saya",
+        ),
+    }
+
+    def _wants_json_429():
+        return (
+            request.path.endswith("/midtrans/token")
+            or request.is_json
+            or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or (
+                request.accept_mimetypes["application/json"]
+                > request.accept_mimetypes["text/html"]
+            )
+        )
+
     @target_app.errorhandler(429)
     def handle_rate_limit_error(error):
-        if request.path.endswith("/midtrans/token"):
+        current_app.logger.warning(
+            "RATE LIMIT EXCEEDED: endpoint=%s, IP=%s",
+            request.endpoint,
+            request.remote_addr,
+        )
+        if _wants_json_429():
+            message = (
+                "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                if request.path.endswith("/midtrans/token")
+                else "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
+            )
+            return jsonify({"error": message}), 429
+
+        target_info = _rate_limit_targets.get(request.endpoint)
+        if target_info is not None:
+            target_endpoint, back_label = target_info
             return (
-                jsonify({
-                    "error": "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
-                }),
+                render_template(
+                    "rate_limit.html",
+                    rate_limit_message="Terlalu banyak percobaan. Silakan coba beberapa saat lagi.",
+                    back_url=url_for(target_endpoint),
+                    back_label=back_label,
+                ),
                 429,
             )
+
         return error.get_response()
 
     @target_app.errorhandler(500)

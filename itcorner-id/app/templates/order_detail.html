@@ -430,10 +430,10 @@
         {% endif %}
 
         {% if cancel_eligibility and cancel_eligibility.can_cancel %}
-            {% if cancel_eligibility.mode == 'auto' and cancel_eligibility.deadline_at %}
+            {% if cancel_eligibility.mode == 'auto' and (cancel_deadline_wib or cancel_eligibility.deadline_at) %}
             <div class="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-800">
                 Batas waktu pembatalan otomatis 15 menit berlaku hingga
-                <span class="font-bold">{{ cancel_eligibility.deadline_at.strftime("%d %b %Y, %H:%M") }} UTC</span>.
+                <span class="font-bold">{{ cancel_deadline_wib or (cancel_eligibility.deadline_at.strftime("%d %b %Y, %H:%M") ~ " UTC") }}</span>.
             </div>
             {% elif cancel_eligibility.mode == 'request' %}
             <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">

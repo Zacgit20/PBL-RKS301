@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Terlalu Banyak Percobaan - ITCorner.id{% endblock %}
+
+{% block content %}
+<div class="max-w-xl mx-auto px-4 py-14">
+    <div class="bg-white border border-amber-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
+        <div class="inline-flex items-center gap-2 bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold px-3 py-1 rounded-full">
+            <span>HTTP 429</span>
+            <span>Batas Percobaan Tercapai</span>
+        </div>
+
+        <div class="space-y-2">
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">
+                Terlalu banyak percobaan.
+            </h1>
+            <p role="alert" class="text-sm text-slate-600 leading-relaxed">
+                {{ rate_limit_message }}
+            </p>
+        </div>
+
+        <div class="pt-2">
+            <a href="{{ back_url }}"
+               class="inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition">
+                {{ back_label }}
+            </a>
+        </div>
+    </div>
+</div>
+{% endblock %}
