@@ -509,12 +509,20 @@ window.addEventListener('pageshow', function () {
 
                 window.snap.pay(currentToken, {
                     onSuccess: function () {
-                        setInfo('Simulasi selesai. Memuat status terbaru dari server...');
-                        window.location.href = detailUrl;
+                        setInfo('Simulasi selesai. Memeriksa status pembayaran dari Midtrans...');
+                        if (typeof window.__itcornerSyncMidtransStatus === 'function') {
+                            window.__itcornerSyncMidtransStatus({ redirectAfter: true });
+                        } else {
+                            window.location.href = detailUrl;
+                        }
                     },
                     onPending: function () {
-                        setInfo('Menunggu penyelesaian pembayaran. Memuat status terbaru...');
-                        window.location.href = detailUrl;
+                        setInfo('Menunggu penyelesaian pembayaran. Memeriksa status terbaru...');
+                        if (typeof window.__itcornerSyncMidtransStatus === 'function') {
+                            window.__itcornerSyncMidtransStatus({ redirectAfter: true });
+                        } else {
+                            window.location.href = detailUrl;
+                        }
                     },
                     onError: function () {
                         resetButton();
@@ -693,9 +701,116 @@ window.addEventListener('pageshow', function () {
         updateCounter();
     }
 
+    // 6. Polling status transaksi Midtrans pada order_detail.html
+    function initMidtransStatusPolling() {
+        const card = document.getElementById('midtrans-payment-card');
+        const statusBtn = document.getElementById('midtrans-status-btn');
+        const infoEl = document.getElementById('midtrans-ui-info');
+        if (!card || !statusBtn) return;
+
+        const statusEndpoint = card.dataset.statusEndpoint || '';
+        const detailUrl = card.dataset.detailUrl || window.location.href;
+        if (!statusEndpoint) return;
+
+        let isChecking = false;
+        let pendingRedirect = false;
+        let activeSyncPromise = null;
+
+        function setStatusInfo(text) {
+            if (infoEl) infoEl.textContent = text;
+        }
+
+        function hasStatusProgressed(data) {
+            if (!data || typeof data !== 'object') return false;
+            if (data.changed) return true;
+            if (data.order_status && data.order_status !== 'Menunggu Pembayaran') {
+                return true;
+            }
+            if (
+                data.payment_status &&
+                ['Disetujui', 'Perlu Rekonsiliasi', 'Ditolak', 'Dibatalkan'].includes(data.payment_status)
+            ) {
+                return true;
+            }
+            if (data.payment_status === 'Menunggu Approval' && document.getElementById('pay-midtrans-btn')) {
+                return true;
+            }
+            return false;
+        }
+
+        function syncMidtransStatus(options) {
+            const opts = options || {};
+            const redirectAfter = Boolean(opts.redirectAfter);
+            if (redirectAfter) {
+                pendingRedirect = true;
+            }
+            if (isChecking && activeSyncPromise) {
+                return activeSyncPromise;
+            }
+
+            isChecking = true;
+            statusBtn.disabled = true;
+            setStatusInfo('Memeriksa status pembayaran ke Midtrans...');
+
+            activeSyncPromise = (async function () {
+                let shouldRedirect = pendingRedirect;
+                try {
+                    const csrfHeaders = getCsrfHeaders();
+                    if (!csrfHeaders) {
+                        setStatusInfo('Token CSRF tidak ditemukan. Muat ulang halaman.');
+                        return;
+                    }
+
+                    const resp = await fetch(statusEndpoint, {
+                        method: 'POST',
+                        headers: csrfHeaders,
+                        credentials: 'same-origin'
+                    });
+                    const contentType = resp.headers.get('content-type') || '';
+                    const data = contentType.includes('application/json')
+                        ? await resp.json()
+                        : {};
+
+                    if (!resp.ok) {
+                        const fallbackErr = resp.status === 429
+                            ? 'Pemeriksaan status baru saja dilakukan. Silakan tunggu sebentar.'
+                            : 'Kendala sementara saat memeriksa status ke Midtrans. Pembayaran Anda tidak dibatalkan; silakan coba kembali.';
+                        setStatusInfo(data.error || fallbackErr);
+                        return;
+                    }
+
+                    setStatusInfo(data.message || 'Status pembayaran berhasil diperiksa.');
+                    if (hasStatusProgressed(data)) {
+                        shouldRedirect = true;
+                    }
+                } catch (err) {
+                    setStatusInfo('Kendala jaringan saat memeriksa status ke Midtrans. Pembayaran Anda tidak dibatalkan; silakan coba beberapa saat lagi.');
+                } finally {
+                    const finalRedirect = shouldRedirect || pendingRedirect;
+                    isChecking = false;
+                    pendingRedirect = false;
+                    activeSyncPromise = null;
+                    if (finalRedirect) {
+                        window.location.href = detailUrl;
+                    } else {
+                        statusBtn.disabled = false;
+                    }
+                }
+            })();
+
+            return activeSyncPromise;
+        }
+
+        window.__itcornerSyncMidtransStatus = syncMidtransStatus;
+        statusBtn.addEventListener('click', function () {
+            syncMidtransStatus({ redirectAfter: false });
+        });
+    }
+
     onDomReady(function () {
         initCheckoutAddressToggle();
         initOrderNotifications();
+        initMidtransStatusPolling();
         initMidtransSnap();
         initProductSpecificationForm();
     });

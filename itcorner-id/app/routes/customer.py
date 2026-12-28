@@ -40,6 +40,7 @@ from app.utils.midtrans_service import (
     get_midtrans_signature_key,
     get_midtrans_snap_js_url,
     is_midtrans_available,
+    poll_and_sync_midtrans_status,
 )
 from app.utils.notifications import (
     build_order_notification,
@@ -2253,6 +2254,53 @@ def create_midtrans_snap_token(order_id):
         abort(404)
 
     return jsonify({"error": message or "Sesi pembayaran gagal disimpan."}), status_code
+
+
+@customer_bp.route('/orders/<string:order_id>/midtrans/status', methods=['POST'])
+@limiter.limit("12 per minute", methods=["POST"])
+def poll_midtrans_order_status(order_id):
+    """Periksa status pembayaran Midtrans ke Core Status API dan sinkronkan ke Order/Payment."""
+    if 'user_id' not in session:
+        return jsonify({"status": "error", "error": "Silakan login terlebih dahulu."}), 401
+
+    user = db.session.get(User, session['user_id'])
+    if user is None or user.status != 'Aktif':
+        db.session.rollback()
+        session.clear()
+        return jsonify({"status": "error", "error": "Akun tidak valid atau tidak aktif."}), 401
+
+    if not is_midtrans_available():
+        db.session.rollback()
+        return jsonify({"status": "error", "error": "Pembayaran Midtrans belum diaktifkan."}), 503
+
+    db.session.rollback()
+    status_code, outcome, message, state, changed = poll_and_sync_midtrans_status(
+        order_id=order_id,
+        user_id=user.id,
+        server_key=current_app.config.get("MIDTRANS_SERVER_KEY", ""),
+        is_production=bool(current_app.config.get("MIDTRANS_IS_PRODUCTION")),
+        timeout=10,
+    )
+
+    if status_code == 200:
+        body = {
+            "status": "ok",
+            "outcome": outcome,
+            "message": message,
+            "changed": bool(changed),
+        }
+        if state:
+            body.update(state)
+        return jsonify(body), 200
+
+    err_body = {
+        "status": "error",
+        "outcome": outcome,
+        "error": message or "Pemeriksaan status pembayaran gagal.",
+    }
+    if state:
+        err_body.update(state)
+    return jsonify(err_body), status_code
 
 
 @customer_bp.route('/payments/midtrans/notification', methods=['POST'])
