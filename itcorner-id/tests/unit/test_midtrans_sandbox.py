@@ -1,4 +1,3 @@
-import hashlib
 import os
 import sys
 from decimal import Decimal
@@ -29,14 +28,29 @@ from app.models import (
     User,
 )
 from app.routes import register_blueprints
+import app.utils.midtrans_service as midtrans_service
+from app.utils.midtrans_service import (
+    ThreadSafeFakeRedis,
+    _apply_midtrans_status_locked,
+)
 
 TEST_SERVER_KEY = "SB-Mid-server-UNITTEST-ONLY-KEY"
 TEST_CLIENT_KEY = "SB-Mid-client-UNITTEST-ONLY-KEY"
 
 
-def _make_signature(order_id, status_code, gross_amount, server_key=TEST_SERVER_KEY):
-    raw = f"{order_id}{status_code}{gross_amount}{server_key}"
-    return hashlib.sha512(raw.encode("utf-8")).hexdigest()
+def _apply_status(app, payload, expected_order_id=None):
+    data = dict(payload)
+    data.setdefault("currency", "IDR")
+    target_id = expected_order_id if expected_order_id is not None else data.get("order_id")
+    with app.app_context():
+        status_code, _, message, _, _ = _apply_midtrans_status_locked(
+            expected_order_id=target_id,
+            payload=data,
+            require_currency=True,
+            strict_transaction_id=True,
+            log_prefix="MIDTRANS POLL",
+        )
+        return status_code, message
 
 
 @pytest.fixture
@@ -262,139 +276,84 @@ def test_checkout_when_midtrans_disabled_rejects_midtrans(midtrans_app):
     assert "Metode pembayaran tidak valid." in resp.get_data(as_text=True)
 
 
-@pytest.mark.parametrize(
-    "tx_status,fraud_status,status_code,expected_pay,expected_order,expected_stock",
-    [
-        ("settlement", None, "200", "Disetujui", "Diproses", 8),
-        ("capture", "accept", "200", "Disetujui", "Diproses", 8),
-        ("capture", "challenge", "200", "Menunggu Approval", "Menunggu Pembayaran", 8),
-        ("pending", None, "201", "Menunggu Pembayaran", "Menunggu Pembayaran", 8),
-        ("deny", "deny", "202", "Ditolak", "Dibatalkan", 10),
-        ("failure", None, "200", "Ditolak", "Dibatalkan", 10),
-        ("cancel", None, "200", "Dibatalkan", "Dibatalkan", 10),
-        ("expire", None, "202", "Dibatalkan", "Dibatalkan", 10),
-    ],
-)
-def test_midtrans_webhook_status_mappings(
-    midtrans_app,
-    tx_status,
-    fraud_status,
-    status_code,
-    expected_pay,
-    expected_order,
-    expected_stock,
-):
-    _, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-MAP", qty=2)
-    gross_str = f"{int(total)}.00"
-
-    payload = {
-        "order_id": "ORD-MID-MAP",
-        "status_code": status_code,
-        "gross_amount": gross_str,
-        "transaction_status": tx_status,
-        "transaction_id": "tx-mid-001",
-        "payment_type": "bank_transfer",
-        "signature_key": _make_signature("ORD-MID-MAP", status_code, gross_str),
-    }
-    if fraud_status is not None:
-        payload["fraud_status"] = fraud_status
-
-    client = midtrans_app.test_client()
-    resp = client.post("/payments/midtrans/notification", json=payload)
-    assert resp.status_code == 200
-
-    with midtrans_app.app_context():
-        order = db.session.get(Order, "ORD-MID-MAP")
-        payment = Payment.query.filter_by(order_id="ORD-MID-MAP").first()
-        assert payment.status == expected_pay
-        assert order.status == expected_order
-        assert payment.midtrans_transaction_status == tx_status
-        assert Product.query.first().stock == expected_stock
-
-
-def test_midtrans_webhook_rejects_invalid_signature_amount_unknown_and_manual(midtrans_app):
+def test_midtrans_status_sync_rejects_amount_unknown_manual_and_removed_webhook(midtrans_app):
     _, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-SEC", qty=1)
     _seed_midtrans_order(midtrans_app, order_id="ORD-MANUAL-SEC", method="Transfer BCA", qty=1)
     gross_str = f"{int(total)}.00"
 
     client = midtrans_app.test_client()
 
-    # 1. Invalid signature -> 403
-    bad_sig = client.post(
+    # 1. Removed webhook endpoint -> 404
+    removed_resp = client.post(
         "/payments/midtrans/notification",
         json={
             "order_id": "ORD-MID-SEC",
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
-            "signature_key": "deadbeef" * 16,
         },
     )
-    assert bad_sig.status_code == 403
+    assert removed_resp.status_code == 404
 
     # 2. Wrong amount -> 400
-    wrong_amt = client.post(
-        "/payments/midtrans/notification",
-        json={
+    wrong_amt_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-MID-SEC",
             "status_code": "200",
             "gross_amount": "1000.00",
             "transaction_status": "settlement",
-            "signature_key": _make_signature("ORD-MID-SEC", "200", "1000.00"),
         },
     )
-    assert wrong_amt.status_code == 400
+    assert wrong_amt_code == 400
 
     # 3. Unknown order_id -> 404
-    unknown = client.post(
-        "/payments/midtrans/notification",
-        json={
+    unknown_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-UNKNOWN-999",
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
-            "signature_key": _make_signature("ORD-UNKNOWN-999", "200", gross_str),
         },
     )
-    assert unknown.status_code == 404
+    assert unknown_code == 404
 
     # 4. Manual bank transfer order -> 400
     manual_amt = "2035000.00"
-    manual_target = client.post(
-        "/payments/midtrans/notification",
-        json={
+    manual_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-MANUAL-SEC",
             "status_code": "200",
             "gross_amount": manual_amt,
             "transaction_status": "settlement",
-            "signature_key": _make_signature("ORD-MANUAL-SEC", "200", manual_amt),
         },
     )
-    assert manual_target.status_code == 400
+    assert manual_code == 400
 
     with midtrans_app.app_context():
         assert db.session.get(Order, "ORD-MID-SEC").status == "Menunggu Pembayaran"
         assert db.session.get(Order, "ORD-MANUAL-SEC").status == "Menunggu Pembayaran"
 
 
-def test_midtrans_webhook_idempotency_and_out_of_order(midtrans_app):
+def test_midtrans_status_idempotency_and_out_of_order(midtrans_app):
     _, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-IDEM", qty=2)
     gross_str = f"{int(total)}.00"
-    client = midtrans_app.test_client()
 
     # Duplicate settlement + late out-of-order pending/deny must NOT downgrade
     for tx_status, code in (("settlement", "200"), ("settlement", "200"), ("pending", "201"), ("deny", "202")):
-        resp = client.post(
-            "/payments/midtrans/notification",
-            json={
+        res_code, _ = _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-MID-IDEM",
                 "status_code": code,
                 "gross_amount": gross_str,
                 "transaction_status": tx_status,
-                "signature_key": _make_signature("ORD-MID-IDEM", code, gross_str),
+                "transaction_id": "tx-mid-idem-1",
             },
         )
-        assert resp.status_code == 200
+        assert res_code == 200
 
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-MID-IDEM")
@@ -407,17 +366,17 @@ def test_midtrans_webhook_idempotency_and_out_of_order(midtrans_app):
     _, total_exp = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-EXP2", qty=2)
     exp_gross = f"{int(total_exp)}.00"
     for tx_status in ("expire", "expire", "cancel"):
-        resp = client.post(
-            "/payments/midtrans/notification",
-            json={
+        res_code, _ = _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-MID-EXP2",
                 "status_code": "202",
                 "gross_amount": exp_gross,
                 "transaction_status": tx_status,
-                "signature_key": _make_signature("ORD-MID-EXP2", "202", exp_gross),
+                "transaction_id": "tx-mid-exp2-1",
             },
         )
-        assert resp.status_code == 200
+        assert res_code == 200
 
     with midtrans_app.app_context():
         assert Product.query.first().stock == 8  # 10 - 2 (ORD-MID-IDEM) - 2 (ORD-MID-EXP2) + 2 restored once
@@ -438,18 +397,17 @@ def test_cancelled_order_not_reactivated_and_manual_guards(midtrans_app):
     assert cancel_resp.status_code == 200
 
     # Late Midtrans settlement arrives -> MUST NOT reactivate cancelled order, marks Perlu Rekonsiliasi
-    late_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
+    late_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-MID-CANC",
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
             "transaction_id": "tx-mid-canc-late",
-            "signature_key": _make_signature("ORD-MID-CANC", "200", gross_str),
         },
     )
-    assert late_resp.status_code == 200
+    assert late_code == 200
 
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-MID-CANC")
@@ -534,18 +492,19 @@ def test_midtrans_rejected_payment_blocks_token_retry_and_prompts_new_order(midt
     client = midtrans_app.test_client()
 
     gross_str = f"{int(total)}.00"
-    deny_payload = {
-        "order_id": "ORD-MID-REJ",
-        "status_code": "202",
-        "gross_amount": gross_str,
-        "transaction_status": "deny",
-        "fraud_status": "deny",
-        "transaction_id": "tx-mid-rej-deny",
-        "payment_type": "credit_card",
-        "signature_key": _make_signature("ORD-MID-REJ", "202", gross_str),
-    }
-    resp_deny = client.post("/payments/midtrans/notification", json=deny_payload)
-    assert resp_deny.status_code == 200
+    deny_code, _ = _apply_status(
+        midtrans_app,
+        {
+            "order_id": "ORD-MID-REJ",
+            "status_code": "202",
+            "gross_amount": gross_str,
+            "transaction_status": "deny",
+            "fraud_status": "deny",
+            "transaction_id": "tx-mid-rej-deny",
+            "payment_type": "credit_card",
+        },
+    )
+    assert deny_code == 200
 
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-MID-REJ").first()
@@ -555,18 +514,19 @@ def test_midtrans_rejected_payment_blocks_token_retry_and_prompts_new_order(midt
         assert o.status == "Dibatalkan"
         assert prod.stock == 10
 
-    # Notification lanjutan (expire) tidak boleh mengembalikan stok dua kali
-    expire_payload = {
-        "order_id": "ORD-MID-REJ",
-        "status_code": "202",
-        "gross_amount": gross_str,
-        "transaction_status": "expire",
-        "transaction_id": "tx-mid-rej-exp",
-        "payment_type": "credit_card",
-        "signature_key": _make_signature("ORD-MID-REJ", "202", gross_str),
-    }
-    resp_exp = client.post("/payments/midtrans/notification", json=expire_payload)
-    assert resp_exp.status_code == 200
+    # Sinkronisasi lanjutan (expire) tidak boleh mengembalikan stok dua kali
+    exp_code, _ = _apply_status(
+        midtrans_app,
+        {
+            "order_id": "ORD-MID-REJ",
+            "status_code": "202",
+            "gross_amount": gross_str,
+            "transaction_status": "expire",
+            "transaction_id": "tx-mid-rej-deny",
+            "payment_type": "credit_card",
+        },
+    )
+    assert exp_code == 200
     with midtrans_app.app_context():
         prod = Product.query.first()
         assert prod.stock == 10
@@ -638,7 +598,7 @@ def test_order_detail_snap_ui_guards_for_load_failure_and_reopen(midtrans_app):
     assert "Skrip Midtrans Snap gagal dimuat di browser" in js
 
 
-def test_midtrans_csrf_enforced_for_token_and_exempt_for_webhook(midtrans_app):
+def test_midtrans_csrf_enforced_for_token_and_polling_and_webhook_removed(midtrans_app):
     import re
 
     user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-CSRF", qty=1)
@@ -653,6 +613,8 @@ def test_midtrans_csrf_enforced_for_token_and_exempt_for_webhook(midtrans_app):
     try:
         resp_no_csrf = client.post("/orders/ORD-MID-CSRF/midtrans/token")
         assert resp_no_csrf.status_code == 400
+        resp_poll_no_csrf = client.post("/orders/ORD-MID-CSRF/midtrans/status")
+        assert resp_poll_no_csrf.status_code == 400
 
         detail_resp = client.get("/orders/ORD-MID-CSRF")
         assert detail_resp.status_code == 200
@@ -675,22 +637,33 @@ def test_midtrans_csrf_enforced_for_token_and_exempt_for_webhook(midtrans_app):
         assert resp_with_csrf.get_json()["snap_token"] == "snap-csrf-ok"
 
         gross_str = f"{int(total)}.00"
-        webhook_payload = {
+        poll_http = MagicMock()
+        poll_http.status_code = 200
+        poll_http.json.return_value = {
             "order_id": "ORD-MID-CSRF",
             "status_code": "200",
             "gross_amount": gross_str,
+            "currency": "IDR",
             "transaction_status": "settlement",
             "transaction_id": "tx-mid-csrf-settle",
             "payment_type": "qris",
-            "signature_key": _make_signature("ORD-MID-CSRF", "200", gross_str),
         }
-        resp_webhook = client.post("/payments/midtrans/notification", json=webhook_payload)
-        assert resp_webhook.status_code == 200
+        with patch.object(midtrans_service, "get_snap_redis_client", return_value=ThreadSafeFakeRedis()):
+            with patch("app.utils.midtrans_service.requests.get", return_value=poll_http):
+                resp_poll_csrf = client.post(
+                    "/orders/ORD-MID-CSRF/midtrans/status",
+                    headers={"X-CSRFToken": csrf_token},
+                )
+        assert resp_poll_csrf.status_code == 200
+        assert resp_poll_csrf.get_json()["order_status"] == "Diproses"
+
+        resp_removed_webhook = client.post("/payments/midtrans/notification", json={})
+        assert resp_removed_webhook.status_code == 404
     finally:
         midtrans_app.config["WTF_CSRF_ENABLED"] = False
 
 
-def test_midtrans_webhook_pending_cancellation_holds_order_status_and_stock(midtrans_app):
+def test_midtrans_status_pending_cancellation_holds_order_status_and_stock(midtrans_app):
     user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-MID-HOLD", qty=2)
     with midtrans_app.app_context():
         cancel_req = OrderCancellationRequest(
@@ -703,20 +676,20 @@ def test_midtrans_webhook_pending_cancellation_holds_order_status_and_stock(midt
         db.session.add(cancel_req)
         db.session.commit()
 
-    client = midtrans_app.test_client()
     gross_str = f"{int(total)}.00"
-    payload = {
-        "order_id": "ORD-MID-HOLD",
-        "status_code": "200",
-        "gross_amount": gross_str,
-        "transaction_status": "settlement",
-        "transaction_id": "tx-mid-hold-settle",
-        "payment_type": "bank_transfer",
-        "signature_key": _make_signature("ORD-MID-HOLD", "200", gross_str),
-    }
-    resp = client.post("/payments/midtrans/notification", json=payload)
-    assert resp.status_code == 200
-    assert "menunggu peninjauan pembatalan admin" in resp.get_data(as_text=True).lower()
+    code, msg = _apply_status(
+        midtrans_app,
+        {
+            "order_id": "ORD-MID-HOLD",
+            "status_code": "200",
+            "gross_amount": gross_str,
+            "transaction_status": "settlement",
+            "transaction_id": "tx-mid-hold-settle",
+            "payment_type": "bank_transfer",
+        },
+    )
+    assert code == 200
+    assert "menunggu peninjauan pembatalan admin" in msg.lower()
 
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-MID-HOLD")
@@ -748,10 +721,10 @@ def test_f01_late_capture_and_settlement_on_cancelled_order_mark_reconciliation_
         == 200
     )
 
-    # 1. Webhook capture(accept) datang terlambat -> Payment Perlu Rekonsiliasi, Order tetap Dibatalkan
-    cap_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
+    # 1. Status capture(accept) datang terlambat -> Payment Perlu Rekonsiliasi, Order tetap Dibatalkan
+    cap_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-F01-RECON",
             "status_code": "200",
             "gross_amount": gross_str,
@@ -759,10 +732,9 @@ def test_f01_late_capture_and_settlement_on_cancelled_order_mark_reconciliation_
             "fraud_status": "accept",
             "transaction_id": "tx-f01-recon-1",
             "payment_type": "credit_card",
-            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
         },
     )
-    assert cap_resp.status_code == 200
+    assert cap_code == 200
 
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-F01-RECON")
@@ -776,35 +748,33 @@ def test_f01_late_capture_and_settlement_on_cancelled_order_mark_reconciliation_
         assert payment.midtrans_notified_at is not None
         assert Product.query.first().stock == 10
 
-    # 2. Webhook settlement menyusul untuk tx yang sama -> metadata naik ke settlement, status tetap Perlu Rekonsiliasi
-    settle_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
+    # 2. Settlement menyusul untuk tx yang sama -> metadata naik ke settlement, status tetap Perlu Rekonsiliasi
+    settle_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-F01-RECON",
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
             "transaction_id": "tx-f01-recon-1",
             "payment_type": "credit_card",
-            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
         },
     )
-    assert settle_resp.status_code == 200
+    assert settle_code == 200
 
     # 3. Duplikat settlement tidak memproses ulang stok atau mengaktifkan pesanan
-    dup_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
+    dup_code, _ = _apply_status(
+        midtrans_app,
+        {
             "order_id": "ORD-F01-RECON",
             "status_code": "200",
             "gross_amount": gross_str,
             "transaction_status": "settlement",
             "transaction_id": "tx-f01-recon-1",
             "payment_type": "credit_card",
-            "signature_key": _make_signature("ORD-F01-RECON", "200", gross_str),
         },
     )
-    assert dup_resp.status_code == 200
+    assert dup_code == 200
 
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-F01-RECON")
@@ -823,7 +793,6 @@ def test_f01_late_capture_and_settlement_on_cancelled_order_mark_reconciliation_
 def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midtrans_app):
     _, total = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-MONO", qty=2)
     gross_str = f"{int(total)}.00"
-    client = midtrans_app.test_client()
 
     def _send(tx_status, tx_id="tx-f01-mono-1", fraud_status=None, status_code="200"):
         payload = {
@@ -833,14 +802,14 @@ def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midt
             "transaction_status": tx_status,
             "transaction_id": tx_id,
             "payment_type": "credit_card",
-            "signature_key": _make_signature("ORD-F01-MONO", status_code, gross_str),
         }
         if fraud_status is not None:
             payload["fraud_status"] = fraud_status
-        return client.post("/payments/midtrans/notification", json=payload)
+        code, _ = _apply_status(midtrans_app, payload)
+        return code
 
     # capture(accept) -> Disetujui / Diproses
-    assert _send("capture", fraud_status="accept").status_code == 200
+    assert _send("capture", fraud_status="accept") == 200
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
         assert p.status == "Disetujui"
@@ -848,7 +817,7 @@ def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midt
         assert db.session.get(Order, "ORD-F01-MONO").status == "Diproses"
 
     # capture -> settlement diperbolehkan secara monotonik
-    assert _send("settlement").status_code == 200
+    assert _send("settlement") == 200
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
         assert p.status == "Disetujui"
@@ -865,7 +834,7 @@ def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midt
         ("expire", None, "202"),
         ("cancel", None, "200"),
     ):
-        assert _send(old_status, fraud_status=fraud, status_code=code).status_code == 200
+        assert _send(old_status, fraud_status=fraud, status_code=code) == 200
 
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
@@ -876,8 +845,8 @@ def test_f01_monotonic_status_guards_and_verified_transaction_id_protection(midt
         assert Product.query.first().stock == 8
 
     # Transaksi dengan transaction_id berbeda tidak boleh menimpa metadata terverifikasi
-    mismatch_resp = _send("settlement", tx_id="tx-f01-foreign-999")
-    assert mismatch_resp.status_code == 400
+    mismatch_code = _send("settlement", tx_id="tx-f01-foreign-999")
+    assert mismatch_code == 400
     with midtrans_app.app_context():
         p = Payment.query.filter_by(order_id="ORD-F01-MONO").first()
         assert p.midtrans_transaction_id == "tx-f01-mono-1"
@@ -908,17 +877,16 @@ def test_f01_pending_cancel_admin_reject_and_approve_sync_with_stock_flag_consis
 
     gross_a = f"{int(total_a)}.00"
     assert (
-        client.post(
-            "/payments/midtrans/notification",
-            json={
+        _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-F01-REJ-SYNC",
                 "status_code": "200",
                 "gross_amount": gross_a,
                 "transaction_status": "settlement",
                 "transaction_id": "tx-f01-rej-sync",
-                "signature_key": _make_signature("ORD-F01-REJ-SYNC", "200", gross_a),
             },
-        ).status_code
+        )[0]
         == 200
     )
 
@@ -959,17 +927,16 @@ def test_f01_pending_cancel_admin_reject_and_approve_sync_with_stock_flag_consis
 
     gross_b = f"{int(total_b)}.00"
     assert (
-        client.post(
-            "/payments/midtrans/notification",
-            json={
+        _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-F01-APP-RECON",
                 "status_code": "200",
                 "gross_amount": gross_b,
                 "transaction_status": "settlement",
                 "transaction_id": "tx-f01-app-recon",
-                "signature_key": _make_signature("ORD-F01-APP-RECON", "200", gross_b),
             },
-        ).status_code
+        )[0]
         == 200
     )
 
@@ -1124,17 +1091,16 @@ def test_f01_pending_cancel_admin_reject_and_approve_sync_with_stock_flag_consis
 
     gross_e = f"{int(total_e)}.00"
     assert (
-        client.post(
-            "/payments/midtrans/notification",
-            json={
+        _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-F01-EXP-REJ",
                 "status_code": "202",
                 "gross_amount": gross_e,
                 "transaction_status": "expire",
                 "transaction_id": "tx-f01-exp-rej",
-                "signature_key": _make_signature("ORD-F01-EXP-REJ", "202", gross_e),
             },
-        ).status_code
+        )[0]
         == 200
     )
 
@@ -1220,7 +1186,7 @@ def test_f01_admin_backend_and_ui_guards_for_reconciliation(midtrans_app):
     assert "tx-f01-ui-recon" in cancel_html
 
 
-def test_f01_db_failure_rolls_back_webhook_and_cancellation_atomically(midtrans_app):
+def test_f01_db_failure_rolls_back_status_sync_and_cancellation_atomically(midtrans_app):
     user_id, total = _seed_midtrans_order(midtrans_app, order_id="ORD-F01-RBK", qty=2)
     with midtrans_app.app_context():
         order = db.session.get(Order, "ORD-F01-RBK")
@@ -1232,18 +1198,17 @@ def test_f01_db_failure_rolls_back_webhook_and_cancellation_atomically(midtrans_
     client = midtrans_app.test_client()
     gross_str = f"{int(total)}.00"
     with patch("app.utils.midtrans_service.db.session.commit", side_effect=RuntimeError("db down")):
-        resp = client.post(
-            "/payments/midtrans/notification",
-            json={
+        err_code, _ = _apply_status(
+            midtrans_app,
+            {
                 "order_id": "ORD-F01-RBK",
                 "status_code": "200",
                 "gross_amount": gross_str,
                 "transaction_status": "settlement",
                 "transaction_id": "tx-f01-rollback",
-                "signature_key": _make_signature("ORD-F01-RBK", "200", gross_str),
             },
         )
-    assert resp.status_code == 500
+    assert err_code == 500
 
     with midtrans_app.app_context():
         payment = Payment.query.filter_by(order_id="ORD-F01-RBK").first()
@@ -1296,68 +1261,8 @@ def test_f01_db_failure_rolls_back_webhook_and_cancellation_atomically(midtrans_
         assert Product.query.first().stock == 8
 
 
-def test_midtrans_signature_key_helper_fallback_and_override():
-    from app.utils.midtrans_service import get_midtrans_signature_key
-
-    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-1", "MIDTRANS_SIGNATURE_KEY": "sig-1"}) == "sig-1"
-    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-1", "MIDTRANS_SIGNATURE_KEY": "  "}) == "srv-1"
-    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": " srv-2 ", "MIDTRANS_SIGNATURE_KEY": ""}) == "srv-2"
-    assert get_midtrans_signature_key({"MIDTRANS_SERVER_KEY": "srv-3"}) == "srv-3"
-    assert get_midtrans_signature_key({}) == ""
-
-
-def test_midtrans_webhook_uses_signature_key_when_configured_and_keeps_server_key_for_snap(midtrans_app):
-    """Multi-key Midtrans: webhook pakai MIDTRANS_SIGNATURE_KEY, Snap API tetap pakai MIDTRANS_SERVER_KEY."""
-    sig_secret = "Mid-server-UNITTEST-SIGNATURE-KEY"
-    midtrans_app.config["MIDTRANS_SIGNATURE_KEY"] = sig_secret
-
-    _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-MULTI", qty=1)
-    client = midtrans_app.test_client()
-    gross_str = "2035000.00"
-
-    # Signature yang dibuat memakai MIDTRANS_SERVER_KEY harus ditolak saat MIDTRANS_SIGNATURE_KEY diset
-    wrong_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
-            "order_id": "ORD-SIG-MULTI",
-            "status_code": "200",
-            "gross_amount": gross_str,
-            "transaction_status": "settlement",
-            "fraud_status": "accept",
-            "payment_type": "bank_transfer",
-            "transaction_id": "tx-sig-wrong",
-            "signature_key": _make_signature("ORD-SIG-MULTI", "200", gross_str, TEST_SERVER_KEY),
-        },
-    )
-    assert wrong_resp.status_code == 403
-    with midtrans_app.app_context():
-        assert db.session.get(Order, "ORD-SIG-MULTI").status == "Menunggu Pembayaran"
-        assert Payment.query.filter_by(order_id="ORD-SIG-MULTI").first().status == "Menunggu Pembayaran"
-
-    # Signature yang dibuat memakai MIDTRANS_SIGNATURE_KEY harus diterima (200)
-    ok_resp = client.post(
-        "/payments/midtrans/notification",
-        json={
-            "order_id": "ORD-SIG-MULTI",
-            "status_code": "200",
-            "gross_amount": gross_str,
-            "transaction_status": "settlement",
-            "fraud_status": "accept",
-            "payment_type": "bank_transfer",
-            "transaction_id": "tx-sig-ok",
-            "signature_key": _make_signature("ORD-SIG-MULTI", "200", gross_str, sig_secret),
-        },
-    )
-    assert ok_resp.status_code == 200
-    assert ok_resp.get_json()["status"] == "ok"
-    with midtrans_app.app_context():
-        assert db.session.get(Order, "ORD-SIG-MULTI").status == "Diproses"
-        pay = Payment.query.filter_by(order_id="ORD-SIG-MULTI").first()
-        assert pay.status == "Disetujui"
-        assert pay.midtrans_transaction_id == "tx-sig-ok"
-        assert pay.midtrans_transaction_status == "settlement"
-
-    # Snap Token API tetap menggunakan MIDTRANS_SERVER_KEY, bukan MIDTRANS_SIGNATURE_KEY
+def test_midtrans_snap_uses_server_key_and_webhook_route_removed(midtrans_app):
+    """Snap Token API menggunakan MIDTRANS_SERVER_KEY dan route webhook mengembalikan 404."""
     _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-SNAP", qty=1)
     with midtrans_app.app_context():
         cust_id = User.query.filter_by(email="midtrans.a@example.com").first().id
@@ -1366,42 +1271,21 @@ def test_midtrans_webhook_uses_signature_key_when_configured_and_keeps_server_ke
         pay_snap.snap_redirect_url = None
         db.session.commit()
 
+    client = midtrans_app.test_client()
+    assert client.post("/payments/midtrans/notification", json={}).status_code == 404
+
     _login(client, cust_id)
     fake_resp = MagicMock(status_code=201)
-    fake_resp.json.return_value = {"token": "snap-tok-server-key", "redirect_url": "https://app.sandbox.midtrans.com/snap/v4/redirection/snap-tok-server-key"}
-    from app.utils.midtrans_service import ThreadSafeFakeRedis
+    fake_resp.json.return_value = {
+        "token": "snap-tok-server-key",
+        "redirect_url": "https://app.sandbox.midtrans.com/snap/v4/redirection/snap-tok-server-key",
+    }
     midtrans_app.config["MIDTRANS_SNAP_REDIS_CLIENT"] = ThreadSafeFakeRedis()
 
     with patch("app.utils.midtrans_service.requests.post", return_value=fake_resp) as mock_post:
         tok_resp = client.post("/orders/ORD-SIG-SNAP/midtrans/token")
     assert tok_resp.status_code == 200
     assert mock_post.call_args.kwargs["auth"] == (TEST_SERVER_KEY, "")
-
-
-def test_midtrans_webhook_falls_back_to_server_key_when_signature_key_empty(midtrans_app):
-    """Jika MIDTRANS_SIGNATURE_KEY kosong/unset, webhook tetap memakai MIDTRANS_SERVER_KEY."""
-    midtrans_app.config["MIDTRANS_SIGNATURE_KEY"] = ""
-    _seed_midtrans_order(midtrans_app, order_id="ORD-SIG-FALLBACK", qty=1)
-    client = midtrans_app.test_client()
-    gross_str = "2035000.00"
-
-    resp = client.post(
-        "/payments/midtrans/notification",
-        json={
-            "order_id": "ORD-SIG-FALLBACK",
-            "status_code": "200",
-            "gross_amount": gross_str,
-            "transaction_status": "settlement",
-            "fraud_status": "accept",
-            "payment_type": "bank_transfer",
-            "transaction_id": "tx-sig-fallback",
-            "signature_key": _make_signature("ORD-SIG-FALLBACK", "200", gross_str, TEST_SERVER_KEY),
-        },
-    )
-    assert resp.status_code == 200
-    with midtrans_app.app_context():
-        assert db.session.get(Order, "ORD-SIG-FALLBACK").status == "Diproses"
-        assert Payment.query.filter_by(order_id="ORD-SIG-FALLBACK").first().status == "Disetujui"
 
 
 def test_midtrans_snap_token_endpoint_enforces_rate_limit_json_429():

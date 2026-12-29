@@ -35,9 +35,7 @@ from app.utils.cancellations import (
 )
 from app.utils.midtrans_service import (
     MIDTRANS_PAYMENT_METHOD,
-    apply_midtrans_notification,
     execute_snap_token_singleflight,
-    get_midtrans_signature_key,
     get_midtrans_snap_js_url,
     is_midtrans_available,
     poll_and_sync_midtrans_status,
@@ -2301,16 +2299,3 @@ def poll_midtrans_order_status(order_id):
     if state:
         err_body.update(state)
     return jsonify(err_body), status_code
-
-
-@customer_bp.route('/payments/midtrans/notification', methods=['POST'])
-@csrf.exempt
-def midtrans_notification_webhook():
-    """Webhook resmi notifikasi server-to-server Midtrans."""
-    payload = request.get_json(silent=True)
-    verification_key = get_midtrans_signature_key()
-    status_code, message = apply_midtrans_notification(payload, verification_key)
-    return jsonify({
-        "status": "ok" if status_code == 200 else "error",
-        "message": message,
-    }), status_code
