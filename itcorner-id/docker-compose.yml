@@ -30,6 +30,37 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  scheduler:
+    build: .
+    container_name: itcorner_scheduler
+    profiles: ["scheduler"]
+    command: ["python", "-m", "app.utils.manual_expiry_scheduler"]
+    env_file:
+      - .env
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-production}
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-itcorner_db}
+      DB_USER: ${DB_USER:-postgres}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD belum diatur}
+      MANUAL_EXPIRY_SCHEDULER_ENABLED: ${MANUAL_EXPIRY_SCHEDULER_ENABLED:-false}
+      MANUAL_EXPIRY_INTERVAL_SECONDS: ${MANUAL_EXPIRY_INTERVAL_SECONDS:-900}
+      MANUAL_EXPIRY_BATCH_SIZE: ${MANUAL_EXPIRY_BATCH_SIZE:-50}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
   redis:
     image: redis:7-alpine
     container_name: itcorner_redis
