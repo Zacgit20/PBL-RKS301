@@ -1167,7 +1167,7 @@ def process_payment_action():
             flash("Pembayaran tidak ditemukan.", "error")
             return redirect(url_for('admin.admin_payments'))
 
-        # Urutan penguncian wajib konsisten dengan webhook & pembatalan:
+        # Urutan penguncian wajib konsisten dengan Midtrans polling & pembatalan:
         # Order -> Payment -> PaymentProof -> OrderCancellationRequest
         order = (
             Order.query
@@ -1206,7 +1206,7 @@ def process_payment_action():
         if payment.method == MIDTRANS_PAYMENT_METHOD:
             db.session.rollback()
             flash(
-                "Pembayaran Midtrans Snap diverifikasi otomatis melalui notifikasi Midtrans.",
+                "Pembayaran Midtrans Snap disinkronkan langsung melalui status transaksi Midtrans.",
                 "warning"
             )
             return redirect(

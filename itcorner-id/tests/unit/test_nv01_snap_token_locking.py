@@ -1,4 +1,3 @@
-import hashlib
 import logging
 import os
 import sys
@@ -34,6 +33,7 @@ from app.utils.midtrans_service import (
     SnapLockUnavailableError,
     ThreadSafeFakeRedis,
     _acquire_snap_inflight_lock,
+    _apply_midtrans_status_locked,
     _release_snap_inflight_lock,
     _renew_snap_inflight_lock,
     get_snap_inflight_lock_key,
@@ -43,11 +43,6 @@ from app.utils.midtrans_service import (
 
 TEST_SERVER_KEY = "SB-Mid-server-UNITTEST-ONLY-KEY"
 TEST_CLIENT_KEY = "SB-Mid-client-UNITTEST-ONLY-KEY"
-
-
-def _make_signature(order_id, status_code, gross_amount, server_key=TEST_SERVER_KEY):
-    raw = f"{order_id}{status_code}{gross_amount}{server_key}"
-    return hashlib.sha512(raw.encode("utf-8")).hexdigest()
 
 
 def _mock_snap_ok(token="snap-tok-ok", redirect_url=None):
@@ -288,27 +283,30 @@ def test_nv01_cancel_during_http_discards_orphan_token_without_reactivating(nv01
         assert Product.query.first().stock == 10
 
 
-def test_nv01_webhook_settlement_during_http_discards_token_and_keeps_approved(nv01_app):
+def test_nv01_status_settlement_during_http_discards_token_and_keeps_approved(nv01_app):
     cust_id, total = _seed_order(nv01_app, order_id="ORD-NV01-SETT", snap_token=None, qty=2)
     gross = f"{int(total)}.00"
     client = nv01_app.test_client()
     _login(client, cust_id)
-    wh_client = nv01_app.test_client()
 
     def _settle_while_calling_midtrans(*args, **kwargs):
-        r = wh_client.post(
-            "/payments/midtrans/notification",
-            json={
-                "order_id": "ORD-NV01-SETT",
-                "status_code": "200",
-                "gross_amount": gross,
-                "transaction_status": "settlement",
-                "transaction_id": "tx-nv01-sett",
-                "payment_type": "bank_transfer",
-                "signature_key": _make_signature("ORD-NV01-SETT", "200", gross),
-            },
-        )
-        assert r.status_code == 200
+        with nv01_app.app_context():
+            code, _, _, _, _ = _apply_midtrans_status_locked(
+                expected_order_id="ORD-NV01-SETT",
+                payload={
+                    "order_id": "ORD-NV01-SETT",
+                    "status_code": "200",
+                    "gross_amount": gross,
+                    "currency": "IDR",
+                    "transaction_status": "settlement",
+                    "transaction_id": "tx-nv01-sett",
+                    "payment_type": "bank_transfer",
+                },
+                require_currency=True,
+                strict_transaction_id=True,
+                log_prefix="MIDTRANS POLL",
+            )
+            assert code == 200
         return _mock_snap_ok("snap-orphan-settle")
 
     with patch("app.utils.midtrans_service.requests.post", side_effect=_settle_while_calling_midtrans):
@@ -325,26 +323,29 @@ def test_nv01_webhook_settlement_during_http_discards_token_and_keeps_approved(n
         assert Product.query.first().stock == 8
 
 
-def test_nv01_webhook_expire_during_http_discards_token_and_restores_stock(nv01_app):
+def test_nv01_status_expire_during_http_discards_token_and_restores_stock(nv01_app):
     cust_id, total = _seed_order(nv01_app, order_id="ORD-NV01-EXP", snap_token=None, qty=2)
     gross = f"{int(total)}.00"
     client = nv01_app.test_client()
     _login(client, cust_id)
-    wh_client = nv01_app.test_client()
 
     def _expire_while_calling_midtrans(*args, **kwargs):
-        r = wh_client.post(
-            "/payments/midtrans/notification",
-            json={
-                "order_id": "ORD-NV01-EXP",
-                "status_code": "202",
-                "gross_amount": gross,
-                "transaction_status": "expire",
-                "transaction_id": "tx-nv01-exp",
-                "signature_key": _make_signature("ORD-NV01-EXP", "202", gross),
-            },
-        )
-        assert r.status_code == 200
+        with nv01_app.app_context():
+            code, _, _, _, _ = _apply_midtrans_status_locked(
+                expected_order_id="ORD-NV01-EXP",
+                payload={
+                    "order_id": "ORD-NV01-EXP",
+                    "status_code": "202",
+                    "gross_amount": gross,
+                    "currency": "IDR",
+                    "transaction_status": "expire",
+                    "transaction_id": "tx-nv01-exp",
+                },
+                require_currency=True,
+                strict_transaction_id=True,
+                log_prefix="MIDTRANS POLL",
+            )
+            assert code == 200
         return _mock_snap_ok("snap-orphan-exp")
 
     with patch("app.utils.midtrans_service.requests.post", side_effect=_expire_while_calling_midtrans):
@@ -397,19 +398,22 @@ def test_nv01_pending_cancel_and_checkout_conflict_do_not_overwrite_or_duplicate
         payload = kwargs.get("json", {})
         oid = payload["transaction_details"]["order_id"]
         gross = f"{payload['transaction_details']['gross_amount']}.00"
-        wh = nv01_app.test_client()
-        wh_r = wh.post(
-            "/payments/midtrans/notification",
-            json={
-                "order_id": oid,
-                "status_code": "200",
-                "gross_amount": gross,
-                "transaction_status": "settlement",
-                "transaction_id": f"tx-{oid}",
-                "signature_key": _make_signature(oid, "200", gross),
-            },
-        )
-        assert wh_r.status_code == 200
+        with nv01_app.app_context():
+            code, _, _, _, _ = _apply_midtrans_status_locked(
+                expected_order_id=oid,
+                payload={
+                    "order_id": oid,
+                    "status_code": "200",
+                    "gross_amount": gross,
+                    "currency": "IDR",
+                    "transaction_status": "settlement",
+                    "transaction_id": f"tx-{oid}",
+                },
+                require_currency=True,
+                strict_transaction_id=True,
+                log_prefix="MIDTRANS POLL",
+            )
+            assert code == 200
         return _mock_snap_ok("snap-checkout-orphan")
 
     with patch("app.utils.midtrans_service.requests.post", side_effect=_settle_new_order_during_checkout_http):

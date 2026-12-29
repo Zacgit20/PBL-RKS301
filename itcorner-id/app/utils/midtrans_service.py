@@ -1,5 +1,3 @@
-import hashlib
-import hmac
 import logging
 import secrets
 import threading
@@ -140,15 +138,6 @@ def is_midtrans_available(config=None):
     server_key = (cfg.get("MIDTRANS_SERVER_KEY") or "").strip()
     client_key = (cfg.get("MIDTRANS_CLIENT_KEY") or "").strip()
     return enabled and bool(server_key) and bool(client_key)
-
-
-def get_midtrans_signature_key(config=None):
-    """Ambil key validasi signature webhook Midtrans dengan fallback ke Server Key."""
-    cfg = config if config is not None else current_app.config
-    signature_key = (cfg.get("MIDTRANS_SIGNATURE_KEY") or "").strip()
-    if signature_key:
-        return signature_key
-    return (cfg.get("MIDTRANS_SERVER_KEY") or "").strip()
 
 
 def get_midtrans_snap_api_url(is_production=False):
@@ -807,30 +796,6 @@ def save_snap_token_locked(order_id, user_id, snap_token, snap_redirect_url=None
         )
 
 
-def verify_midtrans_signature(payload, server_key):
-    """Verifikasi signature SHA-512 webhook Midtrans secara constant-time."""
-    if not isinstance(payload, dict) or not server_key:
-        return False
-
-    order_id = payload.get("order_id")
-    status_code = payload.get("status_code")
-    gross_amount = payload.get("gross_amount")
-    signature_key = payload.get("signature_key")
-
-    if any(
-        value is None or str(value).strip() == ""
-        for value in (order_id, status_code, gross_amount, signature_key)
-    ):
-        return False
-
-    raw = f"{order_id}{status_code}{gross_amount}{server_key}"
-    expected_signature = hashlib.sha512(raw.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(
-        expected_signature.lower(),
-        str(signature_key).strip().lower(),
-    )
-
-
 def parse_gross_amount(raw_amount):
     """Konversi gross_amount notifikasi menjadi Decimal nonnegatif yang valid."""
     if raw_amount is None or isinstance(raw_amount, bool):
@@ -969,7 +934,7 @@ def _apply_midtrans_status_locked(
     expected_user_id=None,
     require_currency=False,
     strict_transaction_id=False,
-    log_prefix="MIDTRANS WEBHOOK",
+    log_prefix="MIDTRANS POLL",
 ):
     """Validasi payload dan terapkan transisi status Midtrans secara atomik (Order -> Payment -> Cancellation -> Product)."""
     if not isinstance(payload, dict):
@@ -1254,37 +1219,6 @@ def _apply_midtrans_status_locked(
         db.session.rollback()
         logging.exception("%s PROCESSING ERROR: order_id=%s", log_prefix, target_order_id)
         return (500, "internal_error", "Terjadi kesalahan saat memproses status pembayaran.", None, False)
-
-
-def apply_midtrans_notification(payload, server_key):
-    """Validasi dan terapkan notifikasi webhook Midtrans secara atomik dan idempoten."""
-    if not isinstance(payload, dict):
-        return (400, "Payload JSON tidak valid.")
-
-    if not server_key:
-        logging.warning("MIDTRANS WEBHOOK REJECTED: server key belum dikonfigurasi.")
-        return (503, "Layanan Midtrans belum dikonfigurasi.")
-
-    order_id = str(payload.get("order_id") or "").strip()
-
-    if not verify_midtrans_signature(payload, server_key):
-        logging.warning(
-            "MIDTRANS WEBHOOK INVALID SIGNATURE: order_id=%s",
-            order_id or "-",
-        )
-        return (403, "Signature notifikasi tidak valid.")
-
-    status_code, _, message, _, _ = _apply_midtrans_status_locked(
-        expected_order_id=order_id,
-        payload=payload,
-        expected_user_id=None,
-        require_currency=False,
-        strict_transaction_id=False,
-        log_prefix="MIDTRANS WEBHOOK",
-    )
-    if status_code == 500:
-        return (500, "Terjadi kesalahan saat memproses notifikasi.")
-    return (status_code, message)
 
 
 def _inspect_status_poll_precheck(order_id, user_id):

@@ -32,7 +32,6 @@ from app.routes import register_blueprints
 import app.utils.midtrans_service as midtrans_service
 from app.utils.midtrans_service import (
     ThreadSafeFakeRedis,
-    apply_midtrans_notification,
     get_midtrans_status_api_url,
 )
 
@@ -483,7 +482,7 @@ def test_poll_idempotent_repeated_and_monotonic_no_downgrade(poll_app):
         assert db.session.get(Product, prod_id).stock == 8
 
 
-def test_poll_expire_then_webhook_cancel_restores_stock_only_once(poll_app):
+def test_poll_expire_then_repeated_poll_cancel_restores_stock_only_once(poll_app):
     uid, prod_id, total = _seed_order(poll_app, order_id="ORD-POLL-STOCK-ONCE")
     client = poll_app.test_client()
     _login(client, uid)
@@ -499,25 +498,20 @@ def test_poll_expire_then_webhook_cancel_restores_stock_only_once(poll_app):
     with poll_app.app_context():
         assert db.session.get(Product, prod_id).stock == 10
 
-        # Subsequent webhook notification with cancel/expire must NOT double-restore stock
-        import hashlib
-        gross_str = f"{total:.2f}"
-        raw = f"ORD-POLL-STOCK-ONCE202{gross_str}{TEST_SERVER_KEY}"
-        sig = hashlib.sha512(raw.encode("utf-8")).hexdigest()
-        code, msg = apply_midtrans_notification(
-            {
-                "order_id": "ORD-POLL-STOCK-ONCE",
-                "status_code": "202",
-                "gross_amount": gross_str,
-                "signature_key": sig,
-                "transaction_status": "cancel",
-                "transaction_id": "tx-poll-001",
-                "payment_type": "qris",
-            },
-            TEST_SERVER_KEY,
-        )
-        assert code == 200
+    # Polling lanjutan dengan cancel/expire tidak boleh mengembalikan stok dua kali
+    with patch.object(midtrans_service, "get_snap_redis_client", return_value=ThreadSafeFakeRedis()):
+        with patch("app.utils.midtrans_service.requests.get") as mock_get:
+            mock_get.return_value = _mock_core_status_response(
+                200, _core_payload(order_id="ORD-POLL-STOCK-ONCE", total=total, transaction_status="cancel")
+            )
+            r_poll_2 = client.post("/orders/ORD-POLL-STOCK-ONCE/midtrans/status")
+
+    assert r_poll_2.status_code == 200
+    assert r_poll_2.get_json()["changed"] is False
+    with poll_app.app_context():
         assert db.session.get(Product, prod_id).stock == 10
+
+    assert client.post("/payments/midtrans/notification", json={}).status_code == 404
 
 
 def test_poll_auth_and_idor_protection(poll_app):

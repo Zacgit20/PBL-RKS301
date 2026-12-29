@@ -1,10 +1,9 @@
-import hashlib
 import io
 import os
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(
     0,
@@ -35,6 +34,8 @@ from app.utils.cancellations import (
     expire_stale_manual_orders,
     register_cli_commands,
 )
+import app.utils.midtrans_service as midtrans_service
+from app.utils.midtrans_service import ThreadSafeFakeRedis
 
 TEST_SERVER_KEY = "SB-Mid-server-UNITTEST-ONLY-KEY"
 TEST_CLIENT_KEY = "SB-Mid-client-UNITTEST-ONLY-KEY"
@@ -46,11 +47,6 @@ def _make_png_bytes():
     img.save(buf, format="PNG")
     buf.seek(0)
     return buf.getvalue()
-
-
-def _make_signature(order_id, status_code, gross_amount):
-    raw = f"{order_id}{status_code}{gross_amount}{TEST_SERVER_KEY}"
-    return hashlib.sha512(raw.encode("utf-8")).hexdigest()
 
 
 @pytest.fixture
@@ -326,7 +322,7 @@ def test_nv02_upload_payment_proof_expires_late_manual_order_without_accepting_p
         assert Product.query.first().stock == 20
 
 
-def test_nv02_commit_failure_rolls_back_and_midtrans_late_webhook_and_admin_intact(nv02_app):
+def test_nv02_commit_failure_rolls_back_and_midtrans_late_polling_and_admin_intact(nv02_app):
     _seed_order(nv02_app, "ORD-NV2-FAIL", method="Transfer BCA", age_delta=timedelta(hours=26), qty=2)
     _seed_order(nv02_app, "ORD-NV2-OK", method="Transfer BRI", age_delta=timedelta(hours=26), qty=2)
     _, mid_total = _seed_order(nv02_app, "ORD-NV2-MID", method="Midtrans Snap", age_delta=timedelta(hours=26), qty=1)
@@ -354,22 +350,27 @@ def test_nv02_commit_failure_rolls_back_and_midtrans_late_webhook_and_admin_inta
     with nv02_app.app_context():
         assert db.session.get(Order, "ORD-NV2-FAIL").status == "Menunggu Pembayaran"
         assert db.session.get(Order, "ORD-NV2-OK").status == "Dibatalkan"
+        cust_id = User.query.filter_by(email="nv02.cust@example.com").first().id
 
-    # Webhook settlement Midtrans yang datang terlambat (>24 jam) tetap diproses F-01 normal
+    # Polling settlement Midtrans yang datang terlambat (>24 jam) tetap diproses normal
     gross = f"{int(mid_total)}.00"
     client = nv02_app.test_client()
-    wh = client.post(
-        "/payments/midtrans/notification",
-        json={
-            "order_id": "ORD-NV2-MID",
-            "status_code": "200",
-            "gross_amount": gross,
-            "transaction_status": "settlement",
-            "transaction_id": "tx-nv2-mid",
-            "signature_key": _make_signature("ORD-NV2-MID", "200", gross),
-        },
-    )
-    assert wh.status_code == 200
+    _login(client, cust_id)
+    poll_resp_mock = MagicMock()
+    poll_resp_mock.status_code = 200
+    poll_resp_mock.json.return_value = {
+        "order_id": "ORD-NV2-MID",
+        "status_code": "200",
+        "gross_amount": gross,
+        "currency": "IDR",
+        "transaction_status": "settlement",
+        "transaction_id": "tx-nv2-mid",
+        "payment_type": "bank_transfer",
+    }
+    with patch.object(midtrans_service, "get_snap_redis_client", return_value=ThreadSafeFakeRedis()):
+        with patch("app.utils.midtrans_service.requests.get", return_value=poll_resp_mock):
+            poll_res = client.post("/orders/ORD-NV2-MID/midtrans/status")
+    assert poll_res.status_code == 200
     with nv02_app.app_context():
         assert db.session.get(Order, "ORD-NV2-MID").status == "Diproses"
         assert Payment.query.filter_by(order_id="ORD-NV2-MID").first().status == "Disetujui"
