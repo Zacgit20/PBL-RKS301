@@ -337,4 +337,366 @@ window.addEventListener('pageshow', function () {
     document.addEventListener('error', function (event) {
         applyAvatarFallback(event.target);
     }, true);
+
+    function onDomReady(callback) {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', callback);
+        } else {
+            callback();
+        }
+    }
+
+    // 1. Toggle alamat tersimpan vs alamat baru pada checkout.html
+    function initCheckoutAddressToggle() {
+        const addressSelect = document.getElementById('address_id');
+        const addressFields = document.getElementById('new-address-fields');
+
+        if (!addressSelect || !addressFields) return;
+
+        const fields = addressFields.querySelectorAll(
+            "input:not([type='checkbox']), textarea"
+        );
+
+        function toggleAddressFields() {
+            const useNewAddress = addressSelect.value === '';
+            addressFields.classList.toggle('hidden', !useNewAddress);
+
+            fields.forEach(function (field) {
+                field.disabled = !useNewAddress;
+                field.required = useNewAddress;
+            });
+        }
+
+        addressSelect.addEventListener('change', toggleAddressFields);
+        toggleAddressFields();
+    }
+
+    // 2. Dismiss notifikasi pesanan menggunakan localStorage pada orders.html
+    function initOrderNotifications() {
+        const STORAGE_KEY = 'itcorner_dismissed_order_notifs';
+        const container = document.querySelector('[data-order-notifications="true"]');
+        if (!container) return;
+
+        function loadDismissed() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                return raw ? JSON.parse(raw) : {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveDismissed(map) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+            } catch (e) {}
+        }
+
+        function syncContainerVisibility() {
+            const visibleItems = container.querySelectorAll('[data-order-notif-item="true"]:not(.hidden)');
+            if (visibleItems.length === 0) {
+                container.classList.add('hidden');
+            }
+        }
+
+        const dismissed = loadDismissed();
+        const items = container.querySelectorAll('[data-order-notif-item="true"]');
+        items.forEach(function (item) {
+            const orderId = item.getAttribute('data-order-id');
+            const eventType = item.getAttribute('data-event-type');
+            if (orderId && dismissed[orderId] === eventType) {
+                item.classList.add('hidden');
+            }
+
+            const btn = item.querySelector('[data-dismiss-order-notif="true"]');
+            if (btn) {
+                btn.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (orderId && eventType) {
+                        const current = loadDismissed();
+                        current[orderId] = eventType;
+                        saveDismissed(current);
+                    }
+                    item.classList.add('hidden');
+                    syncContainerVisibility();
+                });
+            }
+        });
+
+        syncContainerVisibility();
+    }
+
+    // 3. Pembayaran Midtrans Snap pada order_detail.html (tanpa inline onerror)
+    function initMidtransSnap() {
+        const card = document.getElementById('midtrans-payment-card');
+        const payBtn = document.getElementById('pay-midtrans-btn');
+        const infoEl = document.getElementById('midtrans-ui-info');
+        const snapScript = document.getElementById('midtrans-snap-script');
+        if (!card || !payBtn) return;
+
+        let currentToken = card.dataset.snapToken || '';
+        let isSnapOpen = false;
+        let snapLoadFailed = typeof window.snap === 'undefined';
+        const tokenEndpoint = card.dataset.tokenEndpoint || '';
+        const detailUrl = card.dataset.detailUrl || window.location.href;
+        const autoOpen = card.dataset.autoOpen === 'true';
+        const snapLoadErrorMsg = 'Skrip Midtrans Snap gagal dimuat di browser. Muat ulang halaman atau gunakan tautan Snap Simulator jika tersedia.';
+
+        function setInfo(text) {
+            if (infoEl) infoEl.textContent = text;
+        }
+
+        function resetButton() {
+            isSnapOpen = false;
+            payBtn.disabled = false;
+        }
+
+        function markSnapLoadFailed() {
+            snapLoadFailed = true;
+            if (!isSnapOpen) {
+                setInfo(snapLoadErrorMsg);
+            }
+        }
+
+        if (snapScript) {
+            snapScript.addEventListener('error', markSnapLoadFailed);
+            snapScript.addEventListener('load', function () {
+                snapLoadFailed = typeof window.snap === 'undefined';
+            });
+        }
+
+        async function launchSnap() {
+            if (isSnapOpen) return;
+            isSnapOpen = true;
+            payBtn.disabled = true;
+            try {
+                if (!currentToken) {
+                    setInfo('Menyiapkan sesi pembayaran Midtrans Snap...');
+                    const meta = document.querySelector('meta[name="csrf-token"]');
+                    const resp = await fetch(tokenEndpoint, {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRFToken': meta ? meta.getAttribute('content') : ''
+                        }
+                    });
+                    const contentType = resp.headers.get('content-type') || '';
+                    const data = contentType.includes('application/json')
+                        ? await resp.json()
+                        : {};
+                    if (!resp.ok || !data.snap_token) {
+                        const fallbackMsg = resp.status === 429
+                            ? 'Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar.'
+                            : 'Gagal memuat sesi pembayaran Midtrans.';
+                        setInfo(data.error || fallbackMsg);
+                        resetButton();
+                        return;
+                    }
+                    currentToken = data.snap_token;
+                }
+
+                if (typeof window.snap === 'undefined') {
+                    snapLoadFailed = true;
+                } else {
+                    snapLoadFailed = false;
+                }
+
+                if (snapLoadFailed || typeof window.snap === 'undefined') {
+                    setInfo(snapLoadErrorMsg);
+                    resetButton();
+                    return;
+                }
+
+                window.snap.pay(currentToken, {
+                    onSuccess: function () {
+                        setInfo('Simulasi selesai. Memuat status terbaru dari server...');
+                        window.location.href = detailUrl;
+                    },
+                    onPending: function () {
+                        setInfo('Menunggu penyelesaian pembayaran. Memuat status terbaru...');
+                        window.location.href = detailUrl;
+                    },
+                    onError: function () {
+                        resetButton();
+                        setInfo('Pembayaran gagal atau ditolak pada Midtrans Snap.');
+                    },
+                    onClose: function () {
+                        resetButton();
+                        setInfo('Jendela pembayaran ditutup. Anda dapat melanjutkan pembayaran kapan saja sebelum kedaluwarsa.');
+                    }
+                });
+            } catch (err) {
+                resetButton();
+                setInfo('Terjadi kendala jaringan saat membuka Midtrans Snap.');
+            }
+        }
+
+        payBtn.addEventListener('click', launchSnap);
+        if (autoOpen && currentToken) {
+            if (snapLoadFailed || typeof window.snap === 'undefined') {
+                setInfo(snapLoadErrorMsg);
+            } else {
+                launchSnap();
+            }
+        } else if (snapLoadFailed) {
+            setInfo(snapLoadErrorMsg);
+        }
+    }
+
+    // 4. AJAX review pembayaran Admin pada admin/payments.html
+    document.addEventListener('click', async function (event) {
+        const link = event.target.closest('a[data-payment-review]');
+
+        if (
+            !link ||
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey
+        ) {
+            return;
+        }
+
+        const panel = document.getElementById('payment-detail-panel');
+        event.preventDefault();
+
+        if (!panel) {
+            window.location.assign(link.href);
+            return;
+        }
+
+        panel.setAttribute('aria-busy', 'true');
+
+        try {
+            const response = await fetch(link.href, {
+                method: 'GET',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error('Gagal mengambil detail pembayaran.');
+            }
+
+            const html = await response.text();
+            const parsedPage = new DOMParser().parseFromString(html, 'text/html');
+            const updatedPanel = parsedPage.querySelector('#payment-detail-panel');
+
+            if (!updatedPanel) {
+                throw new Error('Panel detail pembayaran tidak ditemukan.');
+            }
+
+            const clonedChildren = Array.from(updatedPanel.childNodes).map(function (node) {
+                return document.importNode(node, true);
+            });
+            panel.replaceChildren.apply(panel, clonedChildren);
+            panel.removeAttribute('aria-busy');
+
+            const selectedId = new URL(
+                link.href,
+                window.location.origin
+            ).searchParams.get('inv');
+
+            document.querySelectorAll('[data-payment-row]').forEach(function (row) {
+                row.classList.toggle(
+                    'bg-blue-50/50',
+                    row.dataset.paymentRow === selectedId
+                );
+            });
+
+            window.history.replaceState({}, '', link.href);
+        } catch (error) {
+            window.location.assign(link.href);
+        }
+    });
+
+    // 5. Form baris spesifikasi dinamis pada admin/products.html
+    function initProductSpecificationForm() {
+        const list = document.getElementById('specification-list');
+        const addButton = document.getElementById('add-specification');
+        const counter = document.getElementById('specification-counter');
+
+        if (!list || !addButton) return;
+
+        const MAX_ROWS = 30;
+
+        function updateCounter() {
+            const count = list.querySelectorAll('.specification-row').length;
+            if (counter) {
+                counter.textContent = `${count}/${MAX_ROWS} atribut digunakan.`;
+            }
+            addButton.disabled = count >= MAX_ROWS;
+            addButton.classList.toggle('opacity-50', count >= MAX_ROWS);
+            addButton.classList.toggle('cursor-not-allowed', count >= MAX_ROWS);
+        }
+
+        function createRow() {
+            const row = document.createElement('div');
+            row.className = 'specification-row grid grid-cols-1 md:grid-cols-[1fr_1.5fr_auto] gap-2 items-center';
+
+            const name = document.createElement('input');
+            name.type = 'text';
+            name.name = 'attribute_name[]';
+            name.maxLength = 80;
+            name.placeholder = 'Nama atribut';
+            name.className = 'w-full bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500';
+
+            const value = document.createElement('input');
+            value.type = 'text';
+            value.name = 'attribute_value[]';
+            value.maxLength = 300;
+            value.placeholder = 'Nilai spesifikasi';
+            value.className = name.className;
+
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'remove-specification text-rose-600 hover:bg-rose-50 text-xs font-semibold px-3 py-2 rounded-lg';
+            remove.textContent = 'Hapus';
+
+            row.append(name, value, remove);
+            return row;
+        }
+
+        addButton.addEventListener('click', function () {
+            if (list.querySelectorAll('.specification-row').length >= MAX_ROWS) {
+                return;
+            }
+
+            const row = createRow();
+            list.appendChild(row);
+            row.querySelector('input[name="attribute_name[]"]').focus();
+            updateCounter();
+        });
+
+        list.addEventListener('click', function (event) {
+            const removeButton = event.target.closest('.remove-specification');
+            if (!removeButton) return;
+
+            const rows = list.querySelectorAll('.specification-row');
+
+            if (rows.length === 1) {
+                const inputs = rows[0].querySelectorAll('input');
+                inputs.forEach(function (input) {
+                    input.value = '';
+                });
+            } else {
+                removeButton.closest('.specification-row').remove();
+            }
+
+            updateCounter();
+        });
+
+        updateCounter();
+    }
+
+    onDomReady(function () {
+        initCheckoutAddressToggle();
+        initOrderNotifications();
+        initMidtransSnap();
+        initProductSpecificationForm();
+    });
 })();

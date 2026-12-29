@@ -268,30 +268,4 @@
 
 </div>
 
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    const addressSelect = document.getElementById("address_id");
-    const addressFields = document.getElementById("new-address-fields");
-
-    if (!addressSelect || !addressFields) return;
-
-    const fields = addressFields.querySelectorAll(
-        "input:not([type='checkbox']), textarea"
-    );
-
-    function toggleAddressFields() {
-        const useNewAddress = addressSelect.value === "";
-        addressFields.classList.toggle("hidden", !useNewAddress);
-
-        fields.forEach(function (field) {
-            field.disabled = !useNewAddress;
-            field.required = useNewAddress;
-        });
-    }
-
-    addressSelect.addEventListener("change", toggleAddressFields);
-    toggleAddressFields();
-});
-</script>
-
 {% endblock %}

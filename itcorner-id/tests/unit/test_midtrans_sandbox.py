@@ -620,10 +620,22 @@ def test_order_detail_snap_ui_guards_for_load_failure_and_reopen(midtrans_app):
     detail_resp = client.get("/orders/ORD-MID-UI?pay=1")
     assert detail_resp.status_code == 200
     html = detail_resp.get_data(as_text=True)
-    assert "__midtransSnapLoadFailed" in html
-    assert "isSnapOpen" in html
-    assert "resetButton()" in html
-    assert "Skrip Midtrans Snap gagal dimuat di browser" in html
+    assert 'id="midtrans-snap-script"' in html
+    assert "onerror=" not in html
+    assert 'data-snap-token="snap-token-ui-test"' in html
+    assert 'data-token-endpoint="/orders/ORD-MID-UI/midtrans/token"' in html
+    assert 'data-detail-url="/orders/ORD-MID-UI"' in html
+    assert 'data-auto-open="true"' in html
+    assert "/static/script.js" in html
+
+    js_resp = client.get("/static/script.js")
+    assert js_resp.status_code == 200
+    js = js_resp.get_data(as_text=True)
+    assert "isSnapOpen" in js
+    assert "resetButton()" in js
+    assert "typeof window.snap === 'undefined'" in js
+    assert "addEventListener('error', markSnapLoadFailed)" in js
+    assert "Skrip Midtrans Snap gagal dimuat di browser" in js
 
 
 def test_midtrans_csrf_enforced_for_token_and_exempt_for_webhook(midtrans_app):

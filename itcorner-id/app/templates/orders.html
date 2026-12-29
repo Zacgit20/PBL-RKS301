@@ -87,62 +87,6 @@
                     {% endfor %}
                 </div>
             </div>
-            <script>
-                (function () {
-                    const STORAGE_KEY = 'itcorner_dismissed_order_notifs';
-                    const container = document.querySelector('[data-order-notifications="true"]');
-                    if (!container) return;
-
-                    function loadDismissed() {
-                        try {
-                            const raw = localStorage.getItem(STORAGE_KEY);
-                            return raw ? JSON.parse(raw) : {};
-                        } catch (e) {
-                            return {};
-                        }
-                    }
-
-                    function saveDismissed(map) {
-                        try {
-                            localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-                        } catch (e) {}
-                    }
-
-                    function syncContainerVisibility() {
-                        const visibleItems = container.querySelectorAll('[data-order-notif-item="true"]:not(.hidden)');
-                        if (visibleItems.length === 0) {
-                            container.classList.add('hidden');
-                        }
-                    }
-
-                    const dismissed = loadDismissed();
-                    const items = container.querySelectorAll('[data-order-notif-item="true"]');
-                    items.forEach(function (item) {
-                        const orderId = item.getAttribute('data-order-id');
-                        const eventType = item.getAttribute('data-event-type');
-                        if (orderId && dismissed[orderId] === eventType) {
-                            item.classList.add('hidden');
-                        }
-
-                        const btn = item.querySelector('[data-dismiss-order-notif="true"]');
-                        if (btn) {
-                            btn.addEventListener('click', function (e) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (orderId && eventType) {
-                                    const current = loadDismissed();
-                                    current[orderId] = eventType;
-                                    saveDismissed(current);
-                                }
-                                item.classList.add('hidden');
-                                syncContainerVisibility();
-                            });
-                        }
-                    });
-
-                    syncContainerVisibility();
-                })();
-            </script>
             {% endif %}
 
             <!-- CARD 1: Tabel Daftar Pesanan -->
