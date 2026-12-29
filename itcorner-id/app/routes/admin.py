@@ -172,7 +172,7 @@ def admin_dashboard():
 
         for item in chart_data:
             item['tinggi'] = (
-                max(8, (item['omzet'] / max_omzet) * 100)
+                min(100, max(8, int(round((item['omzet'] / max_omzet) * 100))))
                 if max_omzet > 0 and item['omzet'] > 0
                 else 0
             )
