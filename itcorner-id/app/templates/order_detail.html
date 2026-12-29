@@ -80,19 +80,24 @@
 
 
     {% if payment and payment.method == 'Midtrans Snap' %}
+    {% set can_snap_pay = midtrans_enabled and order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' %}
+    {% set can_poll_midtrans_status = midtrans_enabled and order.status == 'Menunggu Pembayaran' and payment.status in ('Menunggu Pembayaran', 'Menunggu Approval') %}
     <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
          id="midtrans-payment-card"
-         {% if midtrans_enabled and order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' %}
+         {% if can_poll_midtrans_status %}
+         data-status-endpoint="{{ url_for('customer.poll_midtrans_order_status', order_id=order.id) }}"
+         data-detail-url="{{ url_for('customer.order_detail', order_id=order.id) }}"
+         {% endif %}
+         {% if can_snap_pay %}
          data-snap-token="{{ payment.snap_token or '' }}"
          data-token-endpoint="{{ url_for('customer.create_midtrans_snap_token', order_id=order.id) }}"
-         data-detail-url="{{ url_for('customer.order_detail', order_id=order.id) }}"
          data-auto-open="{{ 'true' if auto_open_snap else 'false' }}"
          {% endif %}>
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
                 <h2 class="font-bold text-slate-800">Pembayaran Online (Midtrans Snap)</h2>
                 <p class="text-sm text-slate-500 mt-1">
-                    Selesaikan pembayaran melalui Midtrans Snap Sandbox Simulator. Status diperbarui otomatis setelah notifikasi Midtrans terverifikasi.
+                    Selesaikan pembayaran melalui Midtrans Snap Sandbox Simulator, lalu periksa status pembayaran untuk sinkronisasi ke pesanan.
                 </p>
             </div>
             <span class="bg-emerald-50 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full">
@@ -122,9 +127,9 @@
                 <p class="font-semibold">Pembayaran Midtrans sebelumnya ditolak atau kedaluwarsa.</p>
                 <p>Silakan <a href="{{ url_for('main.home') }}" class="underline font-semibold hover:text-rose-900">buat pesanan baru</a> untuk melanjutkan pembelian.</p>
             </div>
-        {% elif order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' and (not latest_cancel or latest_cancel.status != 'Menunggu Persetujuan') %}
-            {% if midtrans_enabled %}
+        {% elif can_poll_midtrans_status %}
             <div class="flex flex-wrap items-center gap-3">
+                {% if payment.status == 'Menunggu Pembayaran' and (not latest_cancel or latest_cancel.status != 'Menunggu Persetujuan') %}
                 <button
                     type="button"
                     id="pay-midtrans-btn"
@@ -142,13 +147,20 @@
                     Buka Halaman Snap Simulator →
                 </a>
                 {% endif %}
+                {% endif %}
+                <button
+                    type="button"
+                    id="midtrans-status-btn"
+                    class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold px-4 py-2.5 rounded-xl transition"
+                >
+                    Periksa Status Pembayaran
+                </button>
             </div>
             <p id="midtrans-ui-info" class="text-xs text-slate-500"></p>
-            {% else %}
+        {% elif order.status == 'Menunggu Pembayaran' and payment.status == 'Menunggu Pembayaran' and not midtrans_enabled %}
             <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
                 Konfigurasi Midtrans Sandbox belum diaktifkan pada server ini.
             </p>
-            {% endif %}
         {% endif %}
     </div>
     {% elif payment %}

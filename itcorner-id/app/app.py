@@ -258,6 +258,7 @@ def register_error_handlers(target_app):
     def _wants_json_429():
         return (
             request.path.endswith("/midtrans/token")
+            or request.path.endswith("/midtrans/status")
             or request.is_json
             or request.headers.get("X-Requested-With") == "XMLHttpRequest"
             or (
@@ -274,11 +275,13 @@ def register_error_handlers(target_app):
             request.remote_addr,
         )
         if _wants_json_429():
-            message = (
-                "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
-                if request.path.endswith("/midtrans/token")
-                else "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
-            )
+            if request.path.endswith("/midtrans/token"):
+                message = "Terlalu banyak permintaan pembuatan sesi pembayaran. Silakan tunggu sebentar."
+                return jsonify({"error": message}), 429
+            if request.path.endswith("/midtrans/status"):
+                message = "Terlalu banyak permintaan pemeriksaan status pembayaran. Silakan tunggu sebentar."
+                return jsonify({"status": "error", "outcome": "rate_limited", "error": message}), 429
+            message = "Terlalu banyak percobaan. Silakan coba beberapa saat lagi."
             return jsonify({"error": message}), 429
 
         target_info = _rate_limit_targets.get(request.endpoint)
