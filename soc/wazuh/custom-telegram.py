@@ -62,6 +62,8 @@ def send_telegram_notification(alert_file_path: str, api_key: str, hook_url: str
         alert_json = json.load(alert_file)
 
     rule = alert_json.get("rule", {}) or {}
+    if "vulnerability-detector" in set(rule.get("groups", []) or []) or str(rule.get("id", "")) in {"23502", "23503", "23504", "23505", "23506"}:
+        return
     agent = alert_json.get("agent", {}) or {}
     predecoder = alert_json.get("predecoder", {}) or {}
 

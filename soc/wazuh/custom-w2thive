@@ -27,6 +27,8 @@ def send_to_thehive(alert_file: str, api_key: str, hook_url: str) -> None:
         alert = json.load(f)
 
     rule = alert.get("rule", {})
+    if "vulnerability-detector" in set(rule.get("groups", []) or []) or str(rule.get("id", "")) in {"23502", "23503", "23504", "23505", "23506"}:
+        return
     agent = alert.get("agent", {})
     data = alert.get("data", {})
     mitre = rule.get("mitre", {})
