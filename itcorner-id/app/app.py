@@ -227,11 +227,18 @@ register_blueprints(app)
 def register_error_handlers(target_app):
     """Daftarkan handler CSRF dan HTTP 500 dengan pencatatan log aman."""
 
+    def _sanitize_csrf_log_path(path):
+        if path and path.startswith("/reset-password/"):
+            return "/reset-password/<redacted>"
+        if path and path.startswith("/verify-activation/"):
+            return "/verify-activation/<redacted>"
+        return path
+
     @target_app.errorhandler(CSRFError)
     def handle_csrf_error(error):
         current_app.logger.warning(
             "CSRF VALIDATION FAILED: path=%s, user_id=%s, IP=%s, reason=%s",
-            request.path,
+            _sanitize_csrf_log_path(request.path),
             session.get("user_id"),
             request.remote_addr,
             getattr(error, "description", None) or "unknown",
