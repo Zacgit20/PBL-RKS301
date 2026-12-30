@@ -56,3 +56,36 @@ bandit -r app/ -ll
 # Dependency Audit (pip-audit)
 pip-audit -r requirements.txt
 ```
+
+## Build Tailwind CSS Statis (Lokal Dev)
+
+Tampilan aplikasi menggunakan berkas CSS statis hasil kompilasi lokal (`app/static/css/tailwind.css`), bukan Tailwind Play CDN. Container Docker produksi (`Dockerfile`, berbasis `python:3.12-slim`) langsung menyalin `app/` dan **tidak memerlukan Node.js** di lingkungan produksi.
+
+### Prasyarat & Dependency
+- **Node.js dan `npx`** terpasang di mesin pengembangan lokal.
+- **Tidak perlu `npm install`:** Repository ini sengaja tidak menggunakan `package.json`, `postcss.config.js`, maupun `node_modules/`. Unit test `tests/unit/test_tailwind_static_build.py` memverifikasi bahwa `package.json` dan `node_modules/` tidak ada di direktori `itcorner-id/`.
+- Konfigurasi sumber: `tailwind.config.js` (Tailwind CSS v3) dan `app/static/css/input.css`.
+
+### Perintah Build & Lokasi Output
+Jalankan perintah berikut dari direktori `itcorner-id/` menggunakan Tailwind CSS v3:
+
+```bash
+cd itcorner-id
+npx --yes tailwindcss@3 -i ./app/static/css/input.css -o ./app/static/css/tailwind.css --minify
+```
+
+- **File input:** `itcorner-id/app/static/css/input.css`
+- **File hasil build:** `itcorner-id/app/static/css/tailwind.css`
+
+> **Catatan:** `app/static/css/tailwind.css` adalah berkas hasil kompilasi (*generated output*). **Jangan mengedit file tersebut secara manual** karena perubahan akan tertimpa saat rebuild berikutnya. Selalu ubah template, JavaScript, `app/static/css/input.css`, atau `tailwind.config.js`, lalu jalankan ulang perintah build di atas.
+
+### Kapan Harus Rebuild
+- Setiap kali menambah, mengubah, atau menghapus utility class Tailwind di `app/templates/**/*.html` atau `app/static/**/*.js` (sesuai konfigurasi `content` pada `tailwind.config.js`).
+- Jika menambahkan class dinamis yang dirakit saat runtime, daftarkan terlebih dahulu ke `safelist` pada `tailwind.config.js` sebelum rebuild.
+
+### Verifikasi Hasil Build
+Jalankan unit test khusus static build dan pastikan tidak ada artefak Node (`package.json` / `node_modules/`) di direktori proyek:
+
+```bash
+PYTHONPATH=. pytest tests/unit/test_tailwind_static_build.py -v
+```
