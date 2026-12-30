@@ -711,3 +711,186 @@ def test_reset_password_https_csrf_rejects_invalid_expired_and_bad_passwords(res
     with reset_csrf_https_app.app_context():
         user = User.query.filter_by(email="https.reset@example.com").first()
         assert check_password_hash(user.password_hash, "OldPassword123")
+
+
+class _NaiveUTC(datetime):
+    """Return naive UTC for SQLite comparisons against offset-naive DATETIME columns."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _create_activation_token(app, email="inactive.act@example.com", expired=False):
+    import secrets as _secrets
+    from app.models import ActivationRequest
+
+    raw_token = _secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    with app.app_context():
+        user = User.query.filter_by(email=email).first()
+        if user is None:
+            user = User(
+                name="Activation User",
+                email=email,
+                phone="081234567891",
+                password_hash=generate_password_hash("ActivationPass123!"),
+                role="Pelanggan",
+                status="Nonaktif",
+            )
+            db.session.add(user)
+            db.session.flush()
+        db.session.add(
+            ActivationRequest(
+                user_id=user.id,
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+                status="Menunggu Verifikasi",
+                created_at=now - timedelta(hours=25) if expired else now,
+                expires_at=now - timedelta(minutes=5) if expired else now + timedelta(hours=24),
+            )
+        )
+        db.session.commit()
+    return raw_token
+
+
+def test_verify_activation_https_csrf_same_origin_and_token_lifecycle(reset_csrf_https_app):
+    raw_token = _create_activation_token(reset_csrf_https_app)
+    expired_token = _create_activation_token(reset_csrf_https_app, expired=True)
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    with patch("app.routes.auth.datetime", _NaiveUTC):
+        r_get = client.get(f"/verify-activation/{raw_token}", base_url=base)
+        assert r_get.status_code == 200
+        html = r_get.get_data(as_text=True)
+        assert '<meta name="referrer" content="same-origin">' in html
+        assert 'content="no-referrer"' not in html
+        csrf_tok = _extract_csrf_token(r_get.data)
+
+        # Valid same-origin POST succeeds
+        r_ok = client.post(
+            f"/verify-activation/{raw_token}",
+            base_url=base,
+            headers={"Referer": f"{base}/verify-activation/{raw_token}"},
+            data={"csrf_token": csrf_tok},
+        )
+        assert r_ok.status_code == 200
+        assert "berhasil diverifikasi" in r_ok.get_data(as_text=True).lower()
+
+        # Reused token rejected
+        r_reuse = client.post(
+            f"/verify-activation/{raw_token}",
+            base_url=base,
+            headers={"Referer": f"{base}/verify-activation/{raw_token}"},
+            data={"csrf_token": csrf_tok},
+        )
+        assert r_reuse.status_code == 400
+
+        # Invalid token rejected
+        r_invalid = client.post(
+            "/verify-activation/nonexistent-activation-token",
+            base_url=base,
+            headers={"Referer": f"{base}/verify-activation/nonexistent-activation-token"},
+            data={"csrf_token": csrf_tok},
+        )
+        assert r_invalid.status_code == 400
+
+        # Expired token rejected
+        r_expired = client.post(
+            f"/verify-activation/{expired_token}",
+            base_url=base,
+            headers={"Referer": f"{base}/verify-activation/{expired_token}"},
+            data={"csrf_token": csrf_tok},
+        )
+        assert r_expired.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "case_name,referer,bad_csrf,expected_reason",
+    [
+        ("missing_referer", None, False, "The referrer header is missing."),
+        ("cross_origin_referer", "https://evil.example/attack", False, "The referrer does not match the host."),
+        ("invalid_csrf", "https://itcorner.id/verify-activation/same", True, "The CSRF token is invalid."),
+    ],
+)
+def test_verify_activation_https_csrf_rejects_and_redacts_token_in_log(
+    reset_csrf_https_app, caplog, case_name, referer, bad_csrf, expected_reason
+):
+    raw_token = _create_activation_token(reset_csrf_https_app)
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    with patch("app.routes.auth.datetime", _NaiveUTC):
+        r_get = client.get(f"/verify-activation/{raw_token}", base_url=base)
+        assert r_get.status_code == 200
+        csrf_tok = "invalid-csrf-token" if bad_csrf else _extract_csrf_token(r_get.data)
+        headers = {"Referer": referer} if referer is not None else {}
+
+        with caplog.at_level(logging.WARNING):
+            r_post = client.post(
+                f"/verify-activation/{raw_token}",
+                base_url=base,
+                headers=headers,
+                data={"csrf_token": csrf_tok},
+            )
+
+    assert r_post.status_code == 400
+    assert raw_token not in caplog.text, f"Raw activation token leaked in log for {case_name}"
+    assert "path=/verify-activation/<redacted>" in caplog.text
+    assert expected_reason in caplog.text
+
+
+def test_admin_reports_same_origin_meta_and_logout_https_csrf(reset_csrf_https_app):
+    with reset_csrf_https_app.app_context():
+        admin = User(
+            name="Admin Reports User",
+            email="admin.reports@example.com",
+            phone="081234567892",
+            password_hash=generate_password_hash("AdminPass123!"),
+            role="Admin",
+            status="Aktif",
+        )
+        db.session.add(admin)
+        db.session.commit()
+
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    r_login_get = client.get("/login", base_url=base)
+    login_csrf = _extract_csrf_token(r_login_get.data)
+    r_login_post = client.post(
+        "/login",
+        base_url=base,
+        headers={"Referer": f"{base}/login"},
+        data={
+            "csrf_token": login_csrf,
+            "email": "admin.reports@example.com",
+            "password": "AdminPass123!",
+        },
+    )
+    assert r_login_post.status_code == 302
+
+    r_reports = client.get("/admin/reports", base_url=base)
+    assert r_reports.status_code == 200
+    html = r_reports.get_data(as_text=True)
+    assert '<meta name="referrer" content="same-origin">' in html
+    assert 'content="no-referrer"' not in html
+    reports_csrf = _extract_csrf_token(r_reports.data)
+
+    # Logout without Referer rejected under WTF_CSRF_SSL_STRICT=True
+    r_logout_missing = client.post(
+        "/logout",
+        base_url=base,
+        data={"csrf_token": reports_csrf},
+    )
+    assert r_logout_missing.status_code == 400
+
+    # Logout with valid CSRF and same-origin Referer succeeds
+    r_logout_ok = client.post(
+        "/logout",
+        base_url=base,
+        headers={"Referer": f"{base}/admin/reports"},
+        data={"csrf_token": reports_csrf},
+    )
+    assert r_logout_ok.status_code == 302
+    assert "/home" in r_logout_ok.headers.get("Location", "")

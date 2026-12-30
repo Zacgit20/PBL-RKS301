@@ -230,6 +230,8 @@ def register_error_handlers(target_app):
     def _sanitize_csrf_log_path(path):
         if path and path.startswith("/reset-password/"):
             return "/reset-password/<redacted>"
+        if path and path.startswith("/verify-activation/"):
+            return "/verify-activation/<redacted>"
         return path
 
     @target_app.errorhandler(CSRFError)
