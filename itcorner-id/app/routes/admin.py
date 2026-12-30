@@ -38,6 +38,7 @@ from app.models import (
     ActivationRequest
 )
 from app.utils import format_rupiah, get_current_date_indo, escape_ilike_pattern
+from app.utils.pagination import ADMIN_PER_PAGE, paginate_query, parse_page_arg
 from app.utils.cancellations import (
     reserve_order_stock_if_restored,
     restore_order_stock_once,
@@ -397,11 +398,25 @@ def admin_products():
             query = query.filter(Product.stock == 0)
 
         # Produk terbaru atau terakhir diedit berada di atas
-        products_db_list = query.order_by(
+        total_products_count = Product.query.count()
+        page = parse_page_arg(request.args.get('page'))
+        ordered_query = query.order_by(
             Product.updated_at.desc(),
             Product.id.desc()
-        ).all()
+        )
+        products_db_list, pagination = paginate_query(
+            ordered_query,
+            page,
+            ADMIN_PER_PAGE
+        )
 
+        pagination_params = {}
+        if search_query:
+            pagination_params['q'] = search_query
+        if selected_category != 'all':
+            pagination_params['category'] = selected_category
+        if selected_stock != 'all':
+            pagination_params['stock'] = selected_stock
 
         formatted_products = []
 
@@ -431,7 +446,10 @@ def admin_products():
             selected_product=selected_product,
             search_query=search_query,
             selected_category=selected_category,
-            selected_stock=selected_stock
+            selected_stock=selected_stock,
+            pagination=pagination,
+            pagination_params=pagination_params,
+            total_products_count=total_products_count
         )
 
     except Exception:
@@ -852,8 +870,21 @@ def admin_users():
     else:
         status_filter = 'all'
 
-    users = query.order_by(User.id.desc()).all()
+    page = parse_page_arg(request.args.get('page'))
+    users, pagination = paginate_query(
+        query.order_by(User.id.desc()),
+        page,
+        ADMIN_PER_PAGE
+    )
     selected_user = db.session.get(User, edit_id) if edit_id else None
+
+    pagination_params = {}
+    if q:
+        pagination_params['q'] = q
+    if role_filter != 'all':
+        pagination_params['role'] = role_filter
+    if status_filter != 'all':
+        pagination_params['status'] = status_filter
 
     return render_template(
         'admin/users.html',
@@ -862,7 +893,9 @@ def admin_users():
         selected_user=selected_user,
         search_query=q,
         role_filter=role_filter,
-        status_filter=status_filter
+        status_filter=status_filter,
+        pagination=pagination,
+        pagination_params=pagination_params
     )
 
 
@@ -1020,9 +1053,20 @@ def admin_payments():
     else:
         status_filter = 'all'
 
-    payment_records = query.order_by(
-        Payment.payment_date.desc()
-    ).all()
+    page = parse_page_arg(request.args.get('page'))
+    ordered_query = query.order_by(
+        Payment.payment_date.desc(),
+        Payment.id.desc()
+    )
+    payment_records, pagination = paginate_query(
+        ordered_query,
+        page,
+        ADMIN_PER_PAGE
+    )
+
+    pagination_params = {'status': status_filter}
+    if q:
+        pagination_params['q'] = q
 
     def payment_view(payment):
         latest_proof = (
@@ -1113,6 +1157,9 @@ def admin_payments():
         None
     )
 
+    if not selected_record and selected_id:
+        selected_record = query.filter(Payment.id == selected_id).first()
+
     if not selected_record and payment_records:
         selected_record = payment_records[0]
 
@@ -1127,7 +1174,9 @@ def admin_payments():
         pending_count=pending_count,
         reconciliation_count=reconciliation_count,
         search_query=q,
-        status_filter=status_filter
+        status_filter=status_filter,
+        pagination=pagination,
+        pagination_params=pagination_params
     )
 
 
@@ -1357,15 +1406,24 @@ def admin_activation_requests():
         flash("Akses admin ditolak. Silakan login kembali.", "error")
         return redirect(url_for('auth.login'))
 
-    requests_list = ActivationRequest.query.filter_by(
+    page = parse_page_arg(request.args.get('page'))
+    ordered_query = ActivationRequest.query.filter_by(
         status='Menunggu Persetujuan'
     ).order_by(
-        ActivationRequest.verified_at.asc()
-    ).all()
+        ActivationRequest.verified_at.asc(),
+        ActivationRequest.id.asc()
+    )
+    requests_list, pagination = paginate_query(
+        ordered_query,
+        page,
+        ADMIN_PER_PAGE
+    )
 
     return render_template(
         'admin/activation_requests.html',
-        activation_requests=requests_list
+        activation_requests=requests_list,
+        pagination=pagination,
+        pagination_params={}
     )
 
 
@@ -1489,8 +1547,8 @@ def _get_report_period():
     return start_date, end_date
 
 
-def _get_approved_report_data(start_date, end_date):
-    """Ambil pembayaran disetujui dalam rentang tanggal inklusif."""
+def _get_approved_report_query(start_date, end_date):
+    """Bangun query pembayaran disetujui dalam rentang tanggal inklusif."""
     start_datetime = datetime.combine(
         start_date,
         datetime.min.time()
@@ -1500,7 +1558,7 @@ def _get_approved_report_data(start_date, end_date):
         datetime.min.time()
     )
 
-    payments = Payment.query.join(
+    return Payment.query.join(
         User,
         Payment.user_id == User.id
     ).join(
@@ -1512,8 +1570,14 @@ def _get_approved_report_data(start_date, end_date):
         Payment.payment_date >= start_datetime,
         Payment.payment_date < end_datetime
     ).order_by(
-        Payment.payment_date.desc()
-    ).all()
+        Payment.payment_date.desc(),
+        Payment.id.desc()
+    )
+
+
+def _get_approved_report_data(start_date, end_date):
+    """Ambil seluruh pembayaran disetujui dalam rentang tanggal inklusif (untuk ekspor)."""
+    payments = _get_approved_report_query(start_date, end_date).all()
 
     total_revenue = sum(
         (payment.amount_num or Decimal("0") for payment in payments),
@@ -1527,19 +1591,35 @@ def _get_approved_report_data(start_date, end_date):
 def admin_reports():
     start_date, end_date = _get_report_period()
 
-    payments, total_revenue = _get_approved_report_data(
-        start_date,
-        end_date
+    report_query = _get_approved_report_query(start_date, end_date)
+    total_revenue = (
+        report_query
+        .with_entities(func.coalesce(func.sum(Payment.amount_num), 0))
+        .order_by(None)
+        .scalar()
+    ) or Decimal("0")
+
+    page = parse_page_arg(request.args.get('page'))
+    payments, pagination = paginate_query(
+        report_query,
+        page,
+        ADMIN_PER_PAGE
     )
+    pagination_params = {
+        'start_date': start_date.isoformat(),
+        'end_date': end_date.isoformat(),
+    }
 
     return render_template(
         'admin/reports.html',
         payments=payments,
         total_revenue=format_rupiah(total_revenue),
         format_rupiah=format_rupiah,
-        total_transactions=len(payments),
+        total_transactions=pagination['total'],
         start_date=start_date.isoformat(),
-        end_date=end_date.isoformat()
+        end_date=end_date.isoformat(),
+        pagination=pagination,
+        pagination_params=pagination_params
     )
 
 @admin_bp.route('/admin/reports/export/pdf', methods=['GET'])
@@ -1742,14 +1822,22 @@ def admin_cancellations():
             )
         )
 
-    requests_list = (
-        query
-        .order_by(
-            OrderCancellationRequest.created_at.desc(),
-            OrderCancellationRequest.id.desc()
-        )
-        .all()
+    page = parse_page_arg(request.args.get('page'))
+    ordered_query = query.order_by(
+        OrderCancellationRequest.created_at.desc(),
+        OrderCancellationRequest.id.desc()
     )
+    requests_list, pagination = paginate_query(
+        ordered_query,
+        page,
+        ADMIN_PER_PAGE
+    )
+
+    pagination_params = {}
+    if search_query:
+        pagination_params['q'] = search_query
+    if status_filter != 'all':
+        pagination_params['status'] = status_filter
 
     pending_count = OrderCancellationRequest.query.filter_by(
         status='Menunggu Persetujuan'
@@ -1796,7 +1884,9 @@ def admin_cancellations():
         cancellations=cancellation_rows,
         pending_count=pending_count,
         status_filter=status_filter,
-        search_query=search_query
+        search_query=search_query,
+        pagination=pagination,
+        pagination_params=pagination_params
     )
 
 
@@ -2037,18 +2127,38 @@ def admin_orders():
             )
         )
 
-    order_records = query.order_by(Order.created_at.desc(), Order.id.desc()).all()
+    page = parse_page_arg(request.args.get('page'))
+    ordered_query = query.order_by(Order.created_at.desc(), Order.id.desc())
+    order_records, pagination = paginate_query(
+        ordered_query,
+        page,
+        ADMIN_PER_PAGE
+    )
     order_ids = [order.id for order in order_records]
+
+    extra_selected_order = None
+    if selected_order_id and selected_order_id not in order_ids:
+        extra_selected_order = query.filter(Order.id == selected_order_id).first()
+
+    lookup_order_ids = list(order_ids)
+    if extra_selected_order is not None:
+        lookup_order_ids.append(extra_selected_order.id)
+
+    pagination_params = {}
+    if search_query:
+        pagination_params['q'] = search_query
+    if status_filter != 'all':
+        pagination_params['status'] = status_filter
 
     payment_map = {}
     cancel_map = {}
-    if order_ids:
-        payments = Payment.query.filter(Payment.order_id.in_(order_ids)).all()
+    if lookup_order_ids:
+        payments = Payment.query.filter(Payment.order_id.in_(lookup_order_ids)).all()
         payment_map = {payment.order_id: payment for payment in payments}
 
         cancel_reqs = (
             OrderCancellationRequest.query
-            .filter(OrderCancellationRequest.order_id.in_(order_ids))
+            .filter(OrderCancellationRequest.order_id.in_(lookup_order_ids))
             .order_by(
                 OrderCancellationRequest.created_at.desc(),
                 OrderCancellationRequest.id.desc(),
@@ -2137,8 +2247,12 @@ def admin_orders():
     orders = [serialize_order(o) for o in order_records]
     selected_order = next(
         (o for o in orders if o['id'] == selected_order_id),
-        orders[0] if orders else None,
+        None,
     )
+    if selected_order is None and extra_selected_order is not None:
+        selected_order = serialize_order(extra_selected_order)
+    if selected_order is None and orders:
+        selected_order = orders[0]
 
     return render_template(
         'admin/orders.html',
@@ -2149,6 +2263,8 @@ def admin_orders():
         status_filter=status_filter,
         search_query=search_query,
         courier_choices=COURIER_CHOICES,
+        pagination=pagination,
+        pagination_params=pagination_params,
     )
 
 

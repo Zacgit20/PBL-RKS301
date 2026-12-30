@@ -8,6 +8,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='cancellations' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
@@ -145,6 +146,10 @@
                 Belum ada permintaan pembatalan pesanan.
             </div>
             {% endfor %}
+        </div>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm mt-6">
+            {{ render_admin_pagination(pagination, 'admin.admin_cancellations', 'permintaan pembatalan', pagination_params, container_class='') }}
         </div>
     </main>
 </body>

@@ -1,0 +1,54 @@
+{% macro render_admin_pagination(pagination, endpoint, item_label='data', params=None, container_class='mt-6 pt-4 border-t border-slate-100') %}
+{% set base_params = params if params else {} %}
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-500 {{ container_class }}">
+    <p>
+        {% if pagination.total > 0 %}
+        Menampilkan <span class="font-semibold text-slate-700">{{ pagination.start_item }}–{{ pagination.end_item }}</span> dari <span class="font-semibold text-slate-700">{{ pagination.total }}</span> {{ item_label }} • Halaman <span class="font-semibold text-slate-700">{{ pagination.page }}</span> dari <span class="font-semibold text-slate-700">{{ pagination.pages }}</span>
+        {% else %}
+        Menampilkan <span class="font-semibold text-slate-700">0</span> {{ item_label }} • Halaman <span class="font-semibold text-slate-700">1</span> dari <span class="font-semibold text-slate-700">1</span>
+        {% endif %}
+    </p>
+
+    <nav aria-label="Navigasi halaman" class="flex flex-wrap items-center gap-1.5">
+        {% if pagination.has_prev %}
+        <a href="{{ url_for(endpoint, page=pagination.prev_page, **base_params) }}"
+           class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-100 transition">
+            Sebelumnya
+        </a>
+        {% else %}
+        <span aria-disabled="true"
+              class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 font-medium opacity-50 cursor-not-allowed">
+            Sebelumnya
+        </span>
+        {% endif %}
+
+        {% for p in pagination.page_numbers %}
+            {% if p is none %}
+            <span class="inline-flex items-center justify-center px-2 py-1.5 text-slate-400">...</span>
+            {% elif p == pagination.page %}
+            <span aria-current="page"
+                  class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-blue-600 bg-blue-600 text-white font-semibold">
+                {{ p }}
+            </span>
+            {% else %}
+            <a href="{{ url_for(endpoint, page=p, **base_params) }}"
+               class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-100 transition">
+                {{ p }}
+            </a>
+            {% endif %}
+        {% endfor %}
+
+        {% if pagination.has_next %}
+        <a href="{{ url_for(endpoint, page=pagination.next_page, **base_params) }}"
+           class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-100 transition">
+            Berikutnya
+        </a>
+        {% else %}
+        <span aria-disabled="true"
+              class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 font-medium opacity-50 cursor-not-allowed">
+            Berikutnya
+        </span>
+        {% endif %}
+    </nav>
+</div>
+{% endmacro %}

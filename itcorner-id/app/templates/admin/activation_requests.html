@@ -8,6 +8,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='activation_requests' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-x-auto">
@@ -23,8 +24,9 @@
 
         {% include "partials/flash_messages.html" %}
 
-        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-            <table class="w-full text-left text-sm">
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
                 <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
                     <tr>
                         <th class="p-4">Pelanggan</th>
@@ -86,6 +88,9 @@
                     {% endfor %}
                 </tbody>
             </table>
+            </div>
+
+            {{ render_admin_pagination(pagination, 'admin.admin_activation_requests', 'pengajuan aktivasi', pagination_params, container_class='px-4 py-4 border-t border-slate-100') }}
         </section>
     </main>
 </body>

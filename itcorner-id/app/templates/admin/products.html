@@ -10,6 +10,7 @@
 
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='products' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
@@ -26,7 +27,7 @@
         <div class="flex justify-between items-start mb-6">
             <div>
                 <h1 class="text-2xl font-bold text-slate-900 mb-1">Kelola produk</h1>
-                <p class="text-xs text-slate-500">{{ products|length }} produk terdaftar di katalog</p>
+                <p class="text-xs text-slate-500">{{ total_products_count }} produk terdaftar di katalog</p>
             </div>
             <a href="{{ url_for('admin.admin_products') }}#form-produk"
                 class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2 rounded-xl transition shadow-sm inline-block">
@@ -165,7 +166,7 @@
                             <!-- KOLOM AKSI -->
                             <td class="py-3.5 px-2 text-right whitespace-nowrap">
 
-                                <a href="{{ url_for('admin.admin_products', edit=p.id) }}#form-produk"
+                                <a href="{{ url_for('admin.admin_products', edit=p.id, q=search_query or None, category=(selected_category if selected_category != 'all' else None), stock=(selected_stock if selected_stock != 'all' else None), page=pagination.page) }}#form-produk"
                                     class="text-blue-600 hover:underline font-semibold">
                                     Edit
                                 </a>
@@ -193,9 +194,7 @@
                 </table>
             </div>
 
-            <div class="flex justify-between items-center mt-6 pt-4 border-t border-slate-100 text-xs text-slate-500">
-                <span>Menampilkan {{ products|length }} produk</span>
-            </div>
+            {{ render_admin_pagination(pagination, 'admin.admin_products', 'produk', pagination_params) }}
         </div>
 
         <!-- NOTIFIKASI FLASH -->

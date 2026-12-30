@@ -8,6 +8,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='payments' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
@@ -83,7 +84,7 @@
                             <tr data-payment-row="{{ p.id }}" class="hover:bg-slate-50/50 transition {% if selected_payment and selected_payment.id == p.id %}bg-blue-50/50{% endif %}">
                                 <td class="py-3.5 px-2 font-bold text-slate-900">
                                     {{ p.order_id }}
-                                    <a href="{{ url_for('admin.admin_payments', inv=p.id, q=search_query, status=status_filter) }}"
+                                    <a href="{{ url_for('admin.admin_payments', inv=p.id, q=search_query, status=status_filter, page=pagination.page) }}"
                                        data-payment-review
                                        class="block text-[10px] font-normal text-blue-600 hover:underline">
                                         {{ p.id }}
@@ -97,7 +98,7 @@
                                     </span>
                                 </td>
                                 <td class="py-3.5 px-2 text-right">
-                                    <a href="{{ url_for('admin.admin_payments', inv=p.id, q=search_query, status=status_filter) }}" data-payment-review class="text-blue-600 hover:underline font-semibold">Tinjau</a>
+                                    <a href="{{ url_for('admin.admin_payments', inv=p.id, q=search_query, status=status_filter, page=pagination.page) }}" data-payment-review class="text-blue-600 hover:underline font-semibold">Tinjau</a>
                                 </td>
                             </tr>
                             {% else %}
@@ -108,6 +109,8 @@
                         </tbody>
                     </table>
                 </div>
+
+                {{ render_admin_pagination(pagination, 'admin.admin_payments', 'pembayaran', pagination_params) }}
             </div>
 
             <!-- DETAIL TINJAUAN & BUKTI -->
