@@ -159,12 +159,12 @@ def test_forgot_password_invalidates_previous_unused_token(reset_app):
     # Old token must be rejected
     r_old = client.get(f"/reset-password/{t1}")
     assert r_old.status_code == 400
-    assert r_old.headers.get("Referrer-Policy") == "no-referrer"
+    assert r_old.headers.get("Referrer-Policy") == "same-origin"
 
     # New token must be accepted
     r_new = client.get(f"/reset-password/{t2}")
     assert r_new.status_code == 200
-    assert r_new.headers.get("Referrer-Policy") == "no-referrer"
+    assert r_new.headers.get("Referrer-Policy") == "same-origin"
 
 
 def test_reset_password_full_flow_single_use_and_no_autologin(reset_app, caplog):
@@ -175,7 +175,7 @@ def test_reset_password_full_flow_single_use_and_no_autologin(reset_app, caplog)
 
     r_get = client.get(f"/reset-password/{raw_token}")
     assert r_get.status_code == 200
-    assert r_get.headers.get("Referrer-Policy") == "no-referrer"
+    assert r_get.headers.get("Referrer-Policy") == "same-origin"
 
     with caplog.at_level(logging.INFO):
         r_post = client.post(
@@ -184,7 +184,7 @@ def test_reset_password_full_flow_single_use_and_no_autologin(reset_app, caplog)
         )
     assert r_post.status_code == 302
     assert "/login" in r_post.headers.get("Location", "")
-    assert r_post.headers.get("Referrer-Policy") == "no-referrer"
+    assert r_post.headers.get("Referrer-Policy") == "same-origin"
     assert "NewStrongPassword123" not in caplog.text
     assert raw_token not in caplog.text
 
@@ -449,3 +449,265 @@ def test_forgot_password_locks_user_row_and_keeps_single_active_token(reset_app)
             PasswordResetToken.token_hash.isnot(None),
         ).all()
         assert len(active_tokens) == 1
+
+
+def _extract_csrf_token(html_bytes):
+    match = re.search(rb'name="csrf_token" value="([^"]+)"', html_bytes)
+    assert match, "csrf_token input not found in form HTML"
+    return match.group(1).decode("utf-8")
+
+
+@pytest.fixture
+def reset_csrf_https_app():
+    from app.app import register_error_handlers
+
+    test_app = Flask(
+        __name__,
+        template_folder=os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "../../app/templates")
+        ),
+        static_folder=os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "../../app/static")
+        ),
+    )
+    test_app.config.update(
+        TESTING=True,
+        SECRET_KEY="csrf-https-test-secret",
+        SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        WTF_CSRF_ENABLED=True,
+        WTF_CSRF_SSL_STRICT=True,
+        SESSION_COOKIE_SECURE=True,
+        MAIL_SERVER="mailpit",
+        MAIL_PORT=1025,
+        MAIL_USE_TLS=False,
+        MAIL_USE_SSL=False,
+        MAIL_DEFAULT_SENDER="noreply@itcorner.id",
+        RATELIMIT_STORAGE_URI="memory://",
+    )
+
+    db.init_app(test_app)
+    CSRFProtect(test_app)
+    mail.init_app(test_app)
+    prev_enabled = limiter.enabled
+    limiter.enabled = False
+    register_blueprints(test_app)
+    register_error_handlers(test_app)
+
+    with test_app.app_context():
+        db.create_all()
+        user = User(
+            name="HTTPS Reset User",
+            email="https.reset@example.com",
+            phone="081234567890",
+            password_hash=generate_password_hash("OldPassword123"),
+            role="Pelanggan",
+            status="Aktif",
+        )
+        db.session.add(user)
+        db.session.commit()
+
+    yield test_app
+
+    limiter.enabled = prev_enabled
+    with test_app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+
+def _create_reset_token(app, email="https.reset@example.com", expired=False):
+    import secrets as _secrets
+
+    raw_token = _secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    expires = now - timedelta(minutes=1) if expired else now + timedelta(minutes=30)
+    with app.app_context():
+        user = User.query.filter_by(email=email).first()
+        db.session.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+                created_at=now - timedelta(minutes=31) if expired else now,
+                expires_at=expires,
+            )
+        )
+        db.session.commit()
+    return raw_token
+
+
+def test_reset_password_https_csrf_same_origin_succeeds_and_login_works(reset_csrf_https_app, caplog):
+    raw_token = _create_reset_token(reset_csrf_https_app)
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    r_get = client.get(f"/reset-password/{raw_token}", base_url=base)
+    assert r_get.status_code == 200
+    assert r_get.headers.get("Referrer-Policy") == "same-origin"
+    csrf_tok = _extract_csrf_token(r_get.data)
+
+    with caplog.at_level(logging.INFO):
+        r_post = client.post(
+            f"/reset-password/{raw_token}",
+            base_url=base,
+            headers={"Referer": f"{base}/reset-password/{raw_token}"},
+            data={
+                "csrf_token": csrf_tok,
+                "password": "NewHttpsPassword123!",
+                "confirm_password": "NewHttpsPassword123!",
+            },
+        )
+    assert r_post.status_code == 302
+    assert "/login" in r_post.headers.get("Location", "")
+    assert r_post.headers.get("Referrer-Policy") == "same-origin"
+    assert "NewHttpsPassword123!" not in caplog.text
+    assert raw_token not in caplog.text
+
+    # Login with new password over HTTPS with valid CSRF
+    r_login_get = client.get("/login", base_url=base)
+    login_csrf = _extract_csrf_token(r_login_get.data)
+    r_login_post = client.post(
+        "/login",
+        base_url=base,
+        headers={"Referer": f"{base}/login"},
+        data={
+            "csrf_token": login_csrf,
+            "email": "https.reset@example.com",
+            "password": "NewHttpsPassword123!",
+        },
+    )
+    assert r_login_post.status_code == 302
+    assert "/home" in r_login_post.headers.get("Location", "")
+
+    # Reused token must be rejected even with valid CSRF and same-origin Referer
+    r_reuse_get = client.get(f"/reset-password/{raw_token}", base_url=base)
+    assert r_reuse_get.status_code == 400
+    r_reuse_post = client.post(
+        f"/reset-password/{raw_token}",
+        base_url=base,
+        headers={"Referer": f"{base}/reset-password/{raw_token}"},
+        data={
+            "csrf_token": login_csrf,
+            "password": "AnotherPassword123!",
+            "confirm_password": "AnotherPassword123!",
+        },
+    )
+    assert r_reuse_post.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "case_name,referer,bad_csrf,expected_reason",
+    [
+        ("missing_referer", None, False, "The referrer header is missing."),
+        ("cross_origin_referer", "https://evil.example/attack", False, "The referrer does not match the host."),
+        ("invalid_csrf", "https://itcorner.id/reset-password/same", True, "The CSRF token is invalid."),
+    ],
+)
+def test_reset_password_https_csrf_rejects_and_redacts_token_in_log(
+    reset_csrf_https_app, caplog, case_name, referer, bad_csrf, expected_reason
+):
+    raw_token = _create_reset_token(reset_csrf_https_app)
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    r_get = client.get(f"/reset-password/{raw_token}", base_url=base)
+    assert r_get.status_code == 200
+    csrf_tok = "invalid-csrf-token" if bad_csrf else _extract_csrf_token(r_get.data)
+    headers = {"Referer": referer} if referer is not None else {}
+
+    with caplog.at_level(logging.WARNING):
+        r_post = client.post(
+            f"/reset-password/{raw_token}",
+            base_url=base,
+            headers=headers,
+            data={
+                "csrf_token": csrf_tok,
+                "password": "BlockedPassword123!",
+                "confirm_password": "BlockedPassword123!",
+            },
+        )
+
+    assert r_post.status_code == 400
+    assert raw_token not in caplog.text, f"Raw reset token leaked in log for {case_name}"
+    assert "BlockedPassword123!" not in caplog.text
+    assert "path=/reset-password/<redacted>" in caplog.text
+    assert expected_reason in caplog.text
+
+    with reset_csrf_https_app.app_context():
+        user = User.query.filter_by(email="https.reset@example.com").first()
+        assert check_password_hash(user.password_hash, "OldPassword123")
+
+
+def test_csrf_error_log_keeps_normal_path_for_non_reset_routes(reset_csrf_https_app, caplog):
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+    client.get("/login", base_url=base)
+
+    with caplog.at_level(logging.WARNING):
+        r_post = client.post(
+            "/login",
+            base_url=base,
+            headers={"Referer": f"{base}/login"},
+            data={"csrf_token": "bad-token", "email": "x@example.com", "password": "pw"},
+        )
+    assert r_post.status_code == 400
+    assert "path=/login" in caplog.text
+
+
+def test_reset_password_https_csrf_rejects_invalid_expired_and_bad_passwords(reset_csrf_https_app):
+    client = reset_csrf_https_app.test_client()
+    base = "https://itcorner.id"
+
+    # Valid session + CSRF token obtained from a valid GET
+    valid_token = _create_reset_token(reset_csrf_https_app)
+    r_get = client.get(f"/reset-password/{valid_token}", base_url=base)
+    csrf_tok = _extract_csrf_token(r_get.data)
+    headers = {"Referer": f"{base}/reset-password/{valid_token}"}
+
+    # Invalid reset token
+    r_invalid = client.post(
+        "/reset-password/nonexistent-token-xyz",
+        base_url=base,
+        headers={"Referer": f"{base}/reset-password/nonexistent-token-xyz"},
+        data={"csrf_token": csrf_tok, "password": "ValidPassword123", "confirm_password": "ValidPassword123"},
+    )
+    assert r_invalid.status_code == 400
+
+    # Expired reset token
+    expired_token = _create_reset_token(reset_csrf_https_app, expired=True)
+    r_expired = client.post(
+        f"/reset-password/{expired_token}",
+        base_url=base,
+        headers={"Referer": f"{base}/reset-password/{expired_token}"},
+        data={"csrf_token": csrf_tok, "password": "ValidPassword123", "confirm_password": "ValidPassword123"},
+    )
+    assert r_expired.status_code == 400
+
+    # Password < 8 chars
+    assert client.post(
+        f"/reset-password/{valid_token}",
+        base_url=base,
+        headers=headers,
+        data={"csrf_token": csrf_tok, "password": "short", "confirm_password": "short"},
+    ).status_code == 400
+
+    # Password > 128 chars
+    long_pw = "A" * 129
+    assert client.post(
+        f"/reset-password/{valid_token}",
+        base_url=base,
+        headers=headers,
+        data={"csrf_token": csrf_tok, "password": long_pw, "confirm_password": long_pw},
+    ).status_code == 400
+
+    # Mismatched confirm_password
+    assert client.post(
+        f"/reset-password/{valid_token}",
+        base_url=base,
+        headers=headers,
+        data={"csrf_token": csrf_tok, "password": "ValidPassword123", "confirm_password": "OtherPassword123"},
+    ).status_code == 400
+
+    # Password must remain unchanged
+    with reset_csrf_https_app.app_context():
+        user = User.query.filter_by(email="https.reset@example.com").first()
+        assert check_password_hash(user.password_hash, "OldPassword123")
