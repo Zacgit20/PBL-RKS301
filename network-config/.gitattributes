@@ -1,0 +1,4 @@
+# Kanoniskasi line ending LF untuk integritas SHA-256 MANIFEST.md
+* text=auto eol=lf
+*.png binary
+*.pcap binary
