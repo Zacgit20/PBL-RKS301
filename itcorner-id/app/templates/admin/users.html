@@ -8,6 +8,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='users' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
@@ -104,7 +105,7 @@
                                 </span>
                             </td>
                             <td class="py-3.5 px-2 text-right">
-                                <a href="{{ url_for('admin.admin_users', edit=u.id, q=search_query, role=role_filter, status=status_filter) }}#form-user" class="text-blue-600 hover:underline font-semibold">Kelola</a>
+                                <a href="{{ url_for('admin.admin_users', edit=u.id, q=search_query, role=role_filter, status=status_filter, page=pagination.page) }}#form-user" class="text-blue-600 hover:underline font-semibold">Kelola</a>
                             </td>
                         </tr>
                         {% else %}
@@ -115,6 +116,8 @@
                     </tbody>
                 </table>
             </div>
+
+            {{ render_admin_pagination(pagination, 'admin.admin_users', 'pengguna', pagination_params) }}
         </div>
 
         <!-- FORM EDIT AKUN -->

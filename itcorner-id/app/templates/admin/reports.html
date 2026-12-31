@@ -9,6 +9,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='reports' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <main class="flex-1 min-w-0 p-4 sm:p-6 md:p-8 overflow-y-auto">
@@ -123,6 +124,8 @@
                     </tbody>
                 </table>
             </div>
+
+            {{ render_admin_pagination(pagination, 'admin.admin_reports', 'transaksi', pagination_params, container_class='px-5 py-4 border-t border-slate-100') }}
         </section>
 
         <div class="mt-5 text-xs text-slate-400">

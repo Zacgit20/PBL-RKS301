@@ -8,6 +8,7 @@
 </head>
 <body class="bg-slate-50 text-slate-800 flex flex-col md:flex-row min-h-screen font-sans">
 
+    {% from "admin/_pagination.html" import render_admin_pagination %}
     {% with active_page='orders' %}{% include "admin/_sidebar.html" %}{% endwith %}
 
     <!-- AREA KONTEN UTAMA -->
@@ -102,7 +103,7 @@
                                     {% endif %}
                                 </td>
                                 <td class="py-3.5 px-2 text-right">
-                                    <a href="{{ url_for('admin.admin_orders', order=o.id, q=search_query, status=status_filter) }}" class="text-blue-600 hover:underline font-semibold">Detail</a>
+                                    <a href="{{ url_for('admin.admin_orders', order=o.id, q=search_query, status=status_filter, page=pagination.page) }}" class="text-blue-600 hover:underline font-semibold">Detail</a>
                                 </td>
                             </tr>
                             {% else %}
@@ -113,6 +114,8 @@
                         </tbody>
                     </table>
                 </div>
+
+                {{ render_admin_pagination(pagination, 'admin.admin_orders', 'pesanan', pagination_params) }}
             </div>
 
             <div id="order-detail-panel">
