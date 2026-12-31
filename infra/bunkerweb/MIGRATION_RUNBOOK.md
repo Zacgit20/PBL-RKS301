@@ -103,7 +103,7 @@ BunkerWeb Linux native mewajibkan paket `nginx` resmi dari repositori `nginx.org
    sudo chmod 640 /etc/bunkerweb/ssl/itcorner.key
    ```
 3. **Pasang custom snippet per-service & ModSecurity exclusion:**
-   Salin file dari `itcorner-id/config/bunkerweb/configs/` ke `/etc/bunkerweb/configs/`:
+   Salin file dari `infra/bunkerweb/configs/` ke `/etc/bunkerweb/configs/`:
    - `/etc/bunkerweb/configs/server-http/itcorner.id/admin-whitelist.conf` *(eksklusif untuk service `itcorner.id`, tidak mengganggu `bw-ui.local`)*
    - `/etc/bunkerweb/configs/modsec-crs/itcorner-exclusions.conf` *(rule `100010` anti-false-positive upload)*
    ```bash
@@ -141,8 +141,9 @@ BunkerWeb Linux native mewajibkan paket `nginx` resmi dari repositori `nginx.org
      - `Reverse proxy` *(mode Advanced)*: `USE_REVERSE_PROXY=yes`, `REVERSE_PROXY_URL=/`, `REVERSE_PROXY_HOST=http://127.0.0.1:5000`, **`REVERSE_PROXY_HEADERS`: `X-Forwarded-Protocol ""`** *(wajib agar Gunicorn 26.2.0 tidak menolak `Contradictory scheme headers` HTTP 400)*
      - `Custom SSL`: `AUTO_LETS_ENCRYPT=no`, `REDIRECT_HTTP_TO_HTTPS=yes`, `USE_CUSTOM_SSL=yes`, Cert & Key `/etc/bunkerweb/ssl/itcorner.{crt,key}`
      - `Security - ModSecurity`: pada `modsec/anomaly_score.conf` pastikan `tx.inbound_anomaly_score_threshold=5` dan `tx.outbound_anomaly_score_threshold=4`
+     - `Security - Headers`: set `REFERRER_POLICY=same-origin` *(wajib agar tidak menimpa header Flask `same-origin` yang dibutuhkan validasi CSRF HTTPS `WTF_CSRF_SSL_STRICT=True`)*; bila CSP diaktifkan, pastikan `img-src` menyertakan `'self' data: blob:` (serta origin Midtrans Sandbox jika `MIDTRANS_ENABLED=true`)
 6. **Integrasikan Log & FIM ke Wazuh Agent (`web-server`) & Rule `100101` (`soc-siem`):**
-   - Pada `web-server` (`/var/ossec/etc/ossec.conf`), tambahkan isi `itcorner-id/config/bunkerweb/wazuh-ossec-snippet.xml` (`/var/log/bunkerweb/modsec_audit.log`, `access.log`, `error.log`, serta `<syscheck>` `/etc/bunkerweb`), lalu `sudo systemctl restart wazuh-agent`.
+   - Pada `web-server` (`/var/ossec/etc/ossec.conf`), tambahkan isi `infra/bunkerweb/wazuh-ossec-snippet.xml` (`/var/log/bunkerweb/modsec_audit.log`, `access.log`, `error.log`, serta `<syscheck>` `/etc/bunkerweb`), lalu `sudo systemctl restart wazuh-agent`.
    - Pada `soc-siem` (`/var/ossec/etc/rules/local_rules.xml`), arahkan `Rule 100101` ke `<if_sid>31333</if_sid>` (event `ModSecurity rejected a query` dari `/var/log/bunkerweb/error.log`) lalu `sudo systemctl restart wazuh-manager`.
 
 ---
@@ -153,12 +154,12 @@ BunkerWeb Linux native mewajibkan paket `nginx` resmi dari repositori `nginx.org
    ```bash
    curl -k -i --resolve itcorner.id:443:10.10.10.2 https://itcorner.id/health
    curl -k -I https://10.10.10.2/login
-   bash itcorner-id/scripts/healthcheck.sh
+   bash infra/scripts/healthcheck.sh
    ```
    Ekspektasi: `HTTP/2 200`, dan `healthcheck.sh` dari `10.10.20.2` lulus tanpa terkena rate-limit/ban.
 2. **Verifikasi WAF, Access Control & Anti-DoS (dari Kali Linux `10.10.60.2`):**
    ```bash
-   bash itcorner-id/tests/security/test_waf_attacks.sh https://10.10.10.2 --dos
+   bash infra/scripts/test_waf_attacks.sh https://10.10.10.2 --dos
    ```
    Ekspektasi:
    - `/health` & `/login`: `HTTP 200`

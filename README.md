@@ -43,7 +43,7 @@ Pertahanan berlapis (**Defense-in-Depth**) & arsitektur **Dual-Plane**:
 2. **DMZ WAF & Deception:** **BunkerWeb 1.6.20 Linux Native WAF** (ModSecurity & OWASP CRS, allowlist `/admin`, exclusion upload) pada `web-server` (`10.10.10.2`), serta **Hybrid Honeypot Sensor** (**Cowrie** + **OpenCanary**) pada `honeypot-server` (`10.10.10.3`) dengan isolasi *anti-pivoting* (`HP01–HP04` + UFW `default-deny outgoing`).
 3. **Application Layer:** Aplikasi Flask + Gunicorn (`itcorner-id/`), *parameterized query*, sanitasi XSS, validasi upload Pillow/magic bytes.
 4. **Database & Backup:** PostgreSQL 15 (`db-server` `10.10.30.2`) dengan `pg_hba.conf` whitelist khusus `10.10.10.2/32`, dan backup terenkripsi AES-256 via Restic REST Server `--append-only` (`db-backup` `10.10.30.3:8000`).
-5. **SOC & Incident Response:** Wazuh SIEM (`soc-siem` `10.10.40.2`, 18 rule kustom `100101–100118` + helper `100120–100123`), integrasi real-time Telegram (`custom-telegram.py`) & TheHive 5 (`custom-w2thive`) untuk `Level >= 10`, serta stack terverifikasi **SOC-IR** (`soc-ir` `10.10.40.3`: TheHive 5.4, Cortex 3.1.1-1, MISP 3.0) lengkap dengan Playbook `TH-01..TH-12`.
+5. **SOC & Incident Response:** Wazuh SIEM (`soc-siem` `10.10.40.2`, 30 rule kustom `100101–100118`, helper `100120–100123`, serta tuning/Suricata/iptables `100130–100137`), integrasi real-time Telegram (`custom-telegram.py`) & TheHive 5 (`custom-w2thive`) untuk `Level >= 10`, serta stack terverifikasi **SOC-IR** (`soc-ir` `10.10.40.3`: TheHive 5.4, Cortex 3.1.1-1, MISP 3.0) lengkap dengan Playbook `TH-01..TH-12`.
 
 ---
 
@@ -72,7 +72,7 @@ PBL-RKS301/
 ├── itcorner-id/                       # MURNI aplikasi web Flask (app/, migrations/, scripts/create_admin.py, tests/unit/)
 ├── database/                          # DBA: erd/, init.sql, init_app_legacy.sql, hardening/pg_hba.conf, backup/backup_restic.sh
 ├── infra/                             # DevSecOps: bunkerweb/ (1.6.20 Native), honeypot/, scripts/ (deploy, healthcheck, test_waf)
-├── soc/                               # SOC: wazuh/ (decoder + 26 rule + Telegram + TheHive), soc-ir/, km/ (KM-1..KM-8), docs/, evidence/
+├── soc/                               # SOC: wazuh/ (decoder + 30 rule + Telegram + TheHive), soc-ir/, km/ (KM-1..KM-8), docs/, evidence/
 ├── network-config/                    # Network: OPNsense, VLSM 13 VM, Firewall E01–HP04, Suricata 6 SID, fixtures, evidence, MANIFEST.md
 ├── docs/                              # Dokumen resmi: rpp/, laporan/, manual-book/, presentasi/
 ├── .gitignore
@@ -89,7 +89,7 @@ PBL-RKS301/
   - Job `build-and-scan` (`ubuntu-latest`): build Docker image non-root (`--pull`), Trivy image scan (`HIGH,CRITICAL`, `ignore-unfixed: true`, fail-closed), dan verifikasi Environment `production`.
   - Job `deploy-production` (`self-hosted` di `mgmt-server` `10.10.20.2`, manual `workflow_dispatch` + approval): deploy candidate port `5051` via `../infra/scripts/deploy.sh` dan verifikasi/rollback via `../infra/scripts/healthcheck.sh`.
 - **Suricata IDS/IPS (`network-config/config/suricata/itcorner-local.rules`):** `SID 1000001–1000006` (SYN scan DMZ, SSH brute-force, direct DB drop, SQLi URI, probe Honeypot, & egress/pivoting Honeypot).
-- **Wazuh SIEM (`soc/wazuh/local_rules.xml`):** 18 rule kustom `100101–100118` + helper `100120–100123` (BunkerWeb `sid 31333`, brute-force `/login`, SSH, `/admin` 403, FIM uploads, Suricata, AD `DC01`, OPNsense block, Restic violation, Cowrie `100111–100114`, dan OpenCanary/pivoting `100115–100118`).
+- **Wazuh SIEM (`soc/wazuh/local_rules.xml`):** 30 rule kustom (`100101–100118`, helper `100120–100123`, tuning/Suricata `100130–100133`, dan host iptables VLAN 30 `100134–100137`: BunkerWeb `sid 31333`, brute-force `/login`, SSH, `/admin` 403, FIM uploads, Suricata, AD `DC01`, OPNsense block, Restic violation, Cowrie `100111–100114`, OpenCanary/pivoting `100115–100118`, serta drop east-west VLAN 30).
 - **Threat Matrix & Playbooks:** 12 skenario ancaman (`TH-01` s.d. `TH-12`) pada [`soc/docs/threat_matrix_soc.md`](soc/docs/threat_matrix_soc.md) dan [`soc/soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md`](soc/soc-ir/incident-response/PLAYBOOKS-TH01-TH12.md).
 
 ---
