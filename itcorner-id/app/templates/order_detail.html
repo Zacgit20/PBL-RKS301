@@ -165,12 +165,48 @@
     </div>
     {% elif payment %}
     <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <div>
-            <h2 class="font-bold text-slate-800">Bukti Pembayaran</h2>
-            <p class="text-sm text-slate-500 mt-1">
-                Unggah bukti transfer sesuai metode pembayaran yang dipilih.
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="font-bold text-slate-800">Transfer Bank Manual — Bukti Pembayaran</h2>
+                <p class="text-sm text-slate-500 mt-1">
+                    Metode yang dipilih adalah Transfer Bank Manual ({{ payment.method }}). Unggah gambar bukti transfer simulasi Anda, lalu tunggu proses verifikasi Admin sebelum pesanan diproses.
+                </p>
+            </div>
+            <span class="bg-blue-50 text-blue-700 text-xs font-bold px-3 py-1 rounded-full">
+                Alternatif — Verifikasi Admin
+            </span>
+        </div>
+
+        {% if payment.method in ['Transfer BCA', 'Transfer Mandiri', 'Transfer BRI'] %}
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-3">
+            <p class="font-bold text-slate-800">Informasi Rekening Transfer Manual (Simulasi PBL)</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <p class="text-slate-500">Bank</p>
+                    <p class="font-semibold text-slate-800 mt-0.5">
+                        {% if payment.method == 'Transfer BCA' %}BCA{% elif payment.method == 'Transfer Mandiri' %}Mandiri{% else %}BRI{% endif %}
+                    </p>
+                </div>
+                <div>
+                    <p class="text-slate-500">Nama Pemilik Rekening</p>
+                    <p class="font-semibold text-slate-800 mt-0.5">ITCorner</p>
+                </div>
+                <div>
+                    <p class="text-slate-500">Nomor Rekening</p>
+                    <p class="font-mono font-bold tracking-wide text-slate-900 mt-0.5">
+                        {% if payment.method == 'Transfer BCA' %}1234567890123{% elif payment.method == 'Transfer Mandiri' %}9876543210123{% else %}1234509876123{% endif %}
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-800 space-y-1">
+            <p class="font-bold">PEMBAYARAN SIMULASI PBL</p>
+            <p class="leading-relaxed">
+                Informasi rekening ini hanya digunakan untuk demonstrasi dan pengujian aplikasi ITCorner. Tidak menerima transfer uang sungguhan. Silakan lanjutkan simulasi dengan mengunggah gambar bukti pembayaran untuk proses verifikasi Admin.
             </p>
         </div>
+        {% endif %}
 
         {% if payment.status in ['Menunggu Pembayaran', 'Ditolak'] %}
         <form
