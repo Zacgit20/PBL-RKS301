@@ -13,9 +13,10 @@ infra/
 ├── IAC-AND-SECURE-BY-DESIGN.md                            # Justifikasi IaC (Terraform vs Ansible vs Compose) & Secure-by-Design (CLO-5)
 ├── bunkerweb/                                             # BunkerWeb 1.6.20 Linux Native (terverifikasi lab, 10.10.10.2)
 │   ├── MIGRATION_RUNBOOK.md                               # Runbook migrasi Nginx+ModSecurity -> BunkerWeb Linux Native
+│   ├── SECURITY_HEADERS.md                                # Baseline aktual vs target CSP BunkerWeb + prosedur backup/rollback
 │   ├── wazuh-ossec-snippet.xml                            # Snippet ossec.conf untuk Wazuh Agent di web-server
 │   └── configs/
-│       ├── modsec-crs/itcorner-exclusions.conf            # Exclusion CRS 920420 (id:100010) untuk upload avatar/bukti bayar
+│       ├── modsec-crs/itcorner-exclusions.conf            # Exclusion CRS 920420 (id:100010) untuk upload foto profil (/profile/photo) & bukti bayar
 │       └── server-http/itcorner.id/admin-whitelist.conf   # Allowlist /admin (10.10.20.2 & Tailscale 100.64.0.0/10)
 ├── honeypot/                                              # VM 13 Hybrid Honeypot Sensor (10.10.10.3)
 │   ├── docker-compose.yml                                 # Cowrie + OpenCanary (mem_limit 256 MB/container)
