@@ -25,5 +25,5 @@ backups/
 # Master context, blueprint, & reference documents (local only)
 Context/
 
-# Draft Laporan Akhir (di-commit setelah Bab III-V selesai)
-docs/laporan/*.docx
+# Sertifikat & artefak demo lokal (ekspor TLS untuk import ke perangkat)
+certs-demo/
