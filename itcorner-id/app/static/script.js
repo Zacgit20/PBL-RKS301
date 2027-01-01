@@ -371,6 +371,33 @@ window.addEventListener('pageshow', function () {
         toggleAddressFields();
     }
 
+    // 1b. Toggle tampilan informasi rekening simulasi Transfer Manual pada checkout.html
+    function initCheckoutPaymentMethodInfo() {
+        const paymentSelect = document.getElementById('metode_pembayaran');
+        const infoPanel = document.getElementById('manual-bank-info-panel');
+        if (!paymentSelect || !infoPanel) return;
+
+        const bankCards = infoPanel.querySelectorAll('[data-manual-bank-card]');
+
+        function syncManualBankInfo() {
+            const selected = paymentSelect.value || '';
+            let matched = false;
+
+            bankCards.forEach(function (card) {
+                const isMatch = card.getAttribute('data-manual-bank-card') === selected;
+                card.classList.toggle('hidden', !isMatch);
+                if (isMatch) {
+                    matched = true;
+                }
+            });
+
+            infoPanel.classList.toggle('hidden', !matched);
+        }
+
+        paymentSelect.addEventListener('change', syncManualBankInfo);
+        syncManualBankInfo();
+    }
+
     // 2. Dismiss notifikasi pesanan menggunakan localStorage pada orders.html
     function initOrderNotifications() {
         const STORAGE_KEY = 'itcorner_dismissed_order_notifs';
@@ -809,6 +836,7 @@ window.addEventListener('pageshow', function () {
 
     onDomReady(function () {
         initCheckoutAddressToggle();
+        initCheckoutPaymentMethodInfo();
         initOrderNotifications();
         initMidtransStatusPolling();
         initMidtransSnap();
